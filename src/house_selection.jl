@@ -6,13 +6,13 @@ using CSV, DataFrames, JSON3, Random
 const WEEK_STEPS = 7 * 96                      # 15-min steps per week
 selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed).csv")
 final_selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed)_final.csv")
-pool_file() = joinpath(INPUT_PATH, "house_pool", "house_pool_representative.csv")
+pool_file() = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")    # old: house_pool_representative.csv
 
 """make_house_selection(; n_houses, seed=RANDOM_SEED, evshift_weeks=2, pool=pool_file())
 
 Write `Input/house_selection_seed<seed>.csv`: the candidate houses in the order of `pool` (column `profile`; quality-
 checked houses ordered so that every first part has the national share of houses without electric heating, see
-`Input/house_pool/pool.py`), or with `pool=nothing` all houses with a known fuse size in a random (seeded) order,
+`Input/house_pool/pool.py`; v2 from clean_houses.py, first 1,000 ~13 MWh), or with `pool=nothing` all houses with a known fuse size in a random (seeded) order,
 each with two different EVs (`ev_1`, `ev_2`) and a whole-week time shift for each (`shift_1`, `shift_2`). EVs are
 assigned from seeded shuffles of all EVs, one pass after the other. When there are fewer EVs than 2 x houses, each
 further pass uses the next shift of 0, +1, -1, +2, -2, ... weeks (up to evshift_weeks), so a reused car charges on
@@ -22,7 +22,7 @@ The first 2-EV run takes the first `n_houses` candidates that solve and saves th
 function make_house_selection(; n_houses, seed=RANDOM_SEED, evshift_weeks=2, pool=pool_file())
     facility_df = CSV.read(joinpath(INPUT_PATH, "facility.csv"), DataFrame)
     fuse = Dict(String(r.facility_id) => r.contract_fuse_size for r in eachrow(facility_df))
-    header = String.(propertynames(CSV.File(joinpath(INPUT_PATH, "all_fuse_safe_houses.csv"); limit=1)))  # house ids only
+    header = String.(propertynames(CSV.File(joinpath(INPUT_PATH, HOUSES_FILE); limit=1)))  # house ids only
     houses = [p for p in header if p ∉ ("id_timestamp", "time") && !ismissing(get(fuse, p, missing))]
     rng = MersenneTwister(seed)
     if pool === nothing

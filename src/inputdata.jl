@@ -1,10 +1,13 @@
-using DataFrames, CSV, XLSX, AxisArrays, JSON3
+using DataFrames, CSV, XLSX, AxisArrays, JSON3, Dates
 
 # --- Project paths ---
 # Input/ and Output/ folders live at the repository root (both are git-ignored, see .gitignore).
 # Resolved relative to this file's location, so it works regardless of where the repo is cloned to.
 const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "Input"))
 const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "Output"))
+# House profiles (kWh per 15 min, one column per facility id): v2 = cleaned metered houses in local time on the synthetic
+# 2023 calendar with weekdays aligned to the EV profiles (old file, UTC and weekdays not aligned: all_fuse_safe_houses.csv)
+const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
 
 # Select electricity price data for the 4 Swedish bidding areas
 function prepare_elprice(df, ordered_timestamp)
@@ -89,6 +92,41 @@ gridarea_to_region = Dict(
     "SE4" => ["Halland", "Kronoberg", "Kalmar", "Skåne", "Blekinge"]
 )
 
+"""elprice_synthetic_year(df, priceyear)
+
+Hourly NordPool prices of `priceyear` (`df`: columns "Delivery Start (CET)" in local Swedish time, with 23 / 25 rows on the
+DST days, and SE1..SE4) on the calendar of the household, apartment and EV profiles: the synthetic non-leap year 2023
+(35040 steps of 15 min from 1 January 00:00) whose days keep their weekday. Synthetic day d takes the price day of
+`priceyear` with the same weekday and the closest date (as EV_build_year.jl in Synthetic_grid; for 2024 one day earlier
+until February, two days earlier from March, so 2024-01-07 is used for 1 January). Every day has 24 hours: the
+missing spring hour repeats the hour before, of the repeated autumn hour the first is kept. Returns (; SE1, ..., SE4)."""
+function elprice_synthetic_year(df, priceyear)
+    areas = (:SE1, :SE2, :SE3, :SE4)
+    start = DateTime.(string.(df."Delivery Start (CET)"), dateformat"dd.mm.yyyy HH:MM:SS")
+    days = Date(priceyear, 1, 1):Day(1):Date(priceyear, 12, 31)
+    hourly = Dict(a => fill(NaN, length(days), 24) for a in areas)
+    for (i, t) in enumerate(start)
+        year(t) == priceyear || continue
+        d, h = Dates.value(Date(t) - first(days)) + 1, hour(t) + 1
+        isnan(hourly[:SE1][d, h]) || continue                     # repeated autumn hour: first kept
+        for a in areas
+            hourly[a][d, h] = df[i, a]
+        end
+    end
+    for a in areas, d in 1:length(days), h in 2:24            # missing spring hour: the hour before
+        isnan(hourly[a][d, h]) && (hourly[a][d, h] = hourly[a][d, h-1])
+    end
+    any(isnan, hourly[:SE1]) && error("Prices of $priceyear incomplete.")
+    src = map(Date(2023, 1, 1):Day(1):Date(2023, 12, 31)) do s
+        c = Date(priceyear, month(s), day(s))
+        d = c + Day(mod(dayofweek(s) - dayofweek(c) + 3, 7) - 3)    # same weekday, at most 3 days away
+        d < first(days) && (d += Day(7))
+        d > last(days) && (d -= Day(7))
+        Dates.value(d - first(days)) + 1
+    end
+    return NamedTuple{areas}(Tuple(repeat(vec(permutedims(hourly[a][src, :])), inner=4) for a in areas))
+end
+
 # Read input data: electricity prices, load profiles, facility metadata
 function read_input_data()
     # Define path
@@ -104,16 +142,15 @@ function read_input_data()
     year = 2024
     println("Running with electricity price data from NordPool for $year")
     elprice_df = CSV.read(joinpath(input_path, "supersecret_elprice$year.csv"), DataFrame, delim=";")
-    select!(elprice_df, Not(["Delivery Start (CET)", "Delivery End (CET)"]))
     rename!(elprice_df, Symbol("SE1 Price (EUR)") => :SE1, Symbol("SE2 Price (EUR)") => :SE2, Symbol("SE3 Price (EUR)") => :SE3, Symbol("SE4 Price (EUR)") => :SE4)
-    elprice_df = elprice_df[repeat(1:nrow(elprice_df), inner=4), :]
+    price = elprice_synthetic_year(elprice_df, year)
 
     # Read facility metadata
     facility_df = CSV.read(joinpath(input_path, "facility.csv"), DataFrame)
 
     # Read consumption profiles from CSV files
     loadAPT_df = CSV.read(joinpath(input_path, "all_fuse_safe_apts.csv"), DataFrame)
-    loadHH_df = CSV.read(joinpath(input_path, "all_fuse_safe_houses.csv"), DataFrame)
+    loadHH_df = CSV.read(joinpath(input_path, HOUSES_FILE), DataFrame)
     # println(names(loadHH_df))
 
     # Clean up dataframes
@@ -125,7 +162,6 @@ function read_input_data()
     loadHH = df_to_axisarray(loadHH_df)
 
     # Collect data for return
-    price = (; SE1=Array(elprice_df."SE1"), SE2=Array(elprice_df."SE2"), SE3=Array(elprice_df."SE3"), SE4=Array(elprice_df."SE4"))
     profiles = (; loadAPT, loadHH)
 
     avg_power_tariff = 7.4                    # €/kW/month, based on typical grid tariffs for households in Sweden
