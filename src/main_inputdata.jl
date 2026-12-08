@@ -1,0 +1,121 @@
+# --- Project paths ---
+# Input/ and Output/ folders live at the repository root (both are git-ignored, see .gitignore).
+const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "Input"))
+const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "Output"))
+
+# House profiles (kWh per 15 min, one column per facility id)
+const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
+
+# --- Core model constants ---
+# Conversion factor from fuse size (A) to max power (kW), assuming tri-phase and 400V
+const FUSE_TO_POWER_FACTOR = sqrt(3) * 0.4
+
+# Conversion factor from kWh to MWh for cost calculations
+const kWh_to_MWh = 1 / 1000
+
+# Number of 15-min timesteps for each month in the synthetic non-leap year 2023
+const MONTH_TIMESTEPS = Dict(
+    :January   => 1:2976,
+    :February  => 2977:5664,
+    :March     => 5665:8640,
+    :April     => 8641:11520,
+    :May       => 11521:14496,
+    :June      => 14497:17376,
+    :July      => 17377:20352,
+    :August    => 20353:23328,
+    :September => 23329:26208,
+    :October   => 26209:29184,
+    :November  => 29185:32064,
+    :December  => 32065:35040
+)
+
+# --- General data preparation functions ----
+# Clean up dataframes
+function df_cleanup!(df)
+    # Define columns to keep
+    if "id_timestamp" in names(df)
+        cols_to_keep = names(select(df, Not(:id_timestamp)))
+    else
+        cols_to_keep = names(df)
+    end
+    # Replace missing values with zeros
+    for col in cols_to_keep
+        df[!, col] = coalesce.(df[!, col], 0.0)
+    end
+    # Create time column and remove "id_timestamp" column
+    df.time = 1:nrow(df)
+    select!(df, :time, cols_to_keep...)
+end
+
+# Convert cleaned dataframes to AxisArrays for easier indexing in the model
+function df_to_axisarray(df)
+    row_names = df[!, 1]
+    # Remove the time column
+    if "time" in names(df)
+        select!(df, Not(:time))
+    end
+
+    col_names = Symbol.(names(df))
+
+    return AxisArray(Matrix(df), row_names, col_names)
+end
+
+# --- Specific data preparation functions ---
+# Hourly NordPool prices (SE1–SE4) for priceyear mapped to the 15-min synthetic 2023 calendar (35,040 steps, same weekday/closest date, DST spring/autumn hour fixes).
+function elprice_synthetic_year(df, priceyear)
+    areas = (:SE1, :SE2, :SE3, :SE4)
+    start = DateTime.(string.(df."Delivery Start (CET)"), dateformat"dd.mm.yyyy HH:MM:SS")
+    days = Date(priceyear, 1, 1):Day(1):Date(priceyear, 12, 31)
+    hourly = Dict(a => fill(NaN, length(days), 24) for a in areas)
+    for (i, t) in enumerate(start)
+        year(t) == priceyear || continue
+        d, h = Dates.value(Date(t) - first(days)) + 1, hour(t) + 1
+        isnan(hourly[:SE1][d, h]) || continue                     # repeated autumn hour: first kept
+        for a in areas
+            hourly[a][d, h] = df[i, a]
+        end
+    end
+    for a in areas, d in 1:length(days), h in 2:24            # missing spring hour: the hour before
+        isnan(hourly[a][d, h]) && (hourly[a][d, h] = hourly[a][d, h-1])
+    end
+    any(isnan, hourly[:SE1]) && error("Prices of $priceyear incomplete.")
+    src = map(Date(2023, 1, 1):Day(1):Date(2023, 12, 31)) do s
+        c = Date(priceyear, month(s), day(s))
+        d = c + Day(mod(dayofweek(s) - dayofweek(c) + 3, 7) - 3)    # same weekday, at most 3 days away
+        d < first(days) && (d += Day(7))
+        d > last(days) && (d -= Day(7))
+        Dates.value(d - first(days)) + 1
+    end
+    return NamedTuple{areas}(Tuple(repeat(vec(permutedims(hourly[a][src, :])), inner=4) for a in areas))
+end
+
+# --- Main functions ---
+# Read input data: electricity prices (NordPool, on the synthetic 2023 calendar), load profiles, facility metadata
+function read_input_data(year::Int)
+    # Define path
+    input_path = INPUT_PATH
+
+    # Read electricity price data from NordPool
+    println("Running with electricity price data from NordPool for $year")
+    elprice_df = CSV.read(joinpath(input_path, "supersecret_elprice$year.csv"), DataFrame, delim=";")
+    rename!(elprice_df, Symbol("SE1 Price (EUR)") => :SE1,
+                        Symbol("SE2 Price (EUR)") => :SE2,
+                        Symbol("SE3 Price (EUR)") => :SE3,
+                        Symbol("SE4 Price (EUR)") => :SE4)
+    price = elprice_synthetic_year(elprice_df, year)
+
+    # Read facility metadata
+    facility_df = CSV.read(joinpath(input_path, "facility.csv"), DataFrame)
+
+    # Read consumption profiles from CSV files
+    loadHH_df = CSV.read(joinpath(input_path, HOUSES_FILE), DataFrame)
+    # Clean up dataframes
+    loadHH_df = df_cleanup!(loadHH_df)
+    # Convert to AxisArrays
+    loadHH = df_to_axisarray(loadHH_df)
+
+    # Collect data for return
+    profiles = (; loadHH)
+
+    return (; price, profiles, facility_df)
+end
