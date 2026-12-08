@@ -44,12 +44,20 @@ function load_configs(files...)
     check(tariff.power in ("none", "daytime", "allhours"), "[tariff] power must be none, daytime or allhours, got \"$(tariff.power)\"")
     check(tariff.power_value >= 0, "[tariff] power_value must be >= 0 €/kW/month, got $(tariff.power_value)")
 
+    tariff.power == "none" && tariff.power_value != 7.4 &&
+        @warn "[tariff] power_value = $(tariff.power_value) has no effect with power = none (results equal the plain Tariff0 run)."
+
     return (; cfg..., 
             solver = (; solver..., name = Symbol(solver.name)),
             data   = (; data...,   area = Symbol(data.area)),
             tariff = (; tariff..., power = Symbol(tariff.power)),
             )
 end
+
+# Config as a TOML-ready Dict (Symbols back to Strings), for saving next to the outputs
+config_dict(x::NamedTuple) = Dict(String(k) => config_dict(v) for (k, v) in pairs(x))
+config_dict(x::Symbol)     = String(x)
+config_dict(x)             = x
 
 # Parameters of one house; every time series is indexed by step t in TIME
 function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs)

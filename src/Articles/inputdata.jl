@@ -4,7 +4,7 @@ using DataFrames, CSV, XLSX, AxisArrays, JSON3, Dates
 # Input/ and Output/ folders live at the repository root (both are git-ignored, see .gitignore).
 # Resolved relative to this file's location, so it works regardless of where the repo is cloned to.
 const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "..", "Input"))
-const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "..", "Output"))
+const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "..", "Output", "Articles"))
 # House profiles (kWh per 15 min, one column per facility id): v2 = cleaned metered houses in local time on the synthetic
 # 2023 calendar with weekdays aligned to the EV profiles (old file, UTC and weekdays not aligned: all_fuse_safe_houses.csv)
 const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"

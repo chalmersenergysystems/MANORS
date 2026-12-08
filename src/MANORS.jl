@@ -11,6 +11,7 @@ const AxisArray = Containers.DenseAxisArray
 include("main_inputdata.jl")
 include("main_model.jl")
 include("house_selection.jl")
+include("main_run.jl")
 
 nothing
 
