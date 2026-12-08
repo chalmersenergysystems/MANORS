@@ -13,7 +13,8 @@ const FUSE_TO_POWER_FACTOR = sqrt(3) * 0.4
 # Conversion factor from kWh to MWh for cost calculations
 const kWh_to_MWh = 1 / 1000
 
-# Number of 15-min timesteps for each month in the synthetic non-leap year 2023
+# Month names and their corresponding number of 15-min timesteps in the synthetic non-leap year 2023
+const MONTHS = [:January, :February, :March, :April, :May, :June, :July, :August, :September, :October, :November, :December]
 const MONTH_TIMESTEPS = Dict(
     :January   => 1:2976,
     :February  => 2977:5664,

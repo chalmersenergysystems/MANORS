@@ -1,0 +1,16 @@
+# MANORS: complete default configuration. Override files set only what changes; load_configs() rejects anything not in this file.
+
+[run]
+first_step = 1          # first 15-min step of the horizon (1 … 35040)
+last_step  = 35040      # last 15-min step (35040 = full year)
+
+[data]
+price_year = 2024       # NordPool price year, 2021 … 2024 (mapped to the synthetic 2023 calendar)
+area       = "all"      # "SE1" | "SE2" | "SE3" | "SE4" | "all"
+
+[solver]
+name = "Gurobi"         # "Gurobi" | "HiGHS" (attributes in set_solver)
+
+[tariff]
+power       = "none"    # power tariff: "none" | "daytime" (07–20) | "allhours" → output Tariff0 / Tariff1 / Tariff2
+power_value = 7.4       # €/kW/month on the monthly peak

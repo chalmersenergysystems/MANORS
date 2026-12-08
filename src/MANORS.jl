@@ -9,6 +9,7 @@ const AxisArray = Containers.DenseAxisArray
 
 # Core: inputs, model, run
 include("main_inputdata.jl")
+include("main_model.jl")
 
 nothing
 

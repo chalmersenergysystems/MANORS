@@ -1,0 +1,3 @@
+# Scenario: all-hours power tariff (output Tariff2). Overrides configs/default.toml.
+[tariff]
+power = "allhours"
