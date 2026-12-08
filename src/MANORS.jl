@@ -7,9 +7,10 @@ import CSV, XLSX, HiGHS, Gurobi, TOML
 
 const AxisArray = Containers.DenseAxisArray
 
-# Core: inputs, model, run
+# Core: inputs, model, house selection, run
 include("main_inputdata.jl")
 include("main_model.jl")
+include("house_selection.jl")
 
 nothing
 

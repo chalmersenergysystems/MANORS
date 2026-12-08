@@ -3,8 +3,13 @@
 const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "Input"))
 const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "Output"))
 
-# House profiles (kWh per 15 min, one column per facility id)
+# House pool and load profiles (kWh per 15 min, one column per facility id)
+const POOL_FILE = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")
 const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
+
+# EV data (one column per EV, 15-min steps); all EVs in these files are used
+const EV_FOLDER = joinpath(INPUT_PATH, "ev_data")
+all_ev_ids() = [c for c in String.(propertynames(CSV.File(joinpath(EV_FOLDER, "chargeenergy.csv"); limit=1))) if c ∉ ("id_timestamp", "time")]
 
 # --- Core model constants ---
 # Conversion factor from fuse size (A) to max power (kW), assuming tri-phase and 400V
