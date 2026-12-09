@@ -1,12 +1,18 @@
 # Shared house selection, 2 EVs per house: same houses, order and first EV in every run (REGAL needs matching sets)
 # Selection file names for a given seed
-selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed).csv")
-final_selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed)_final.csv")
+selection_file(seed) = joinpath(SELECTION_DIR, "house_selection_seed$(seed).csv")
+final_selection_file(seed) = joinpath(SELECTION_DIR, "house_selection_seed$(seed)_final.csv")
+
+# Read a selection file (candidate or final) into a DataFrame
 read_selection(file) = CSV.read(file, DataFrame; types = Dict(:profile => String))              # profile ids stay strings
 
-# Write Input/house_selection_seed<seed>.csv: candidates in pool order (pool = nothing: seeded random order), each with 2 different EVs
+# Write Input/house_selection/house_selection_seed<seed>.csv: candidates in pool order (pool = nothing: seeded random order), each with 2 different EVs
 # EVs from seeded shuffles; each further pass over the EVs uses the next week shift 0, +1, -1, +2, -2, …
 function make_house_selection(; n_houses, seed, evshift_weeks = 2, pool = POOL_FILE)
+    # Check if the selection file already exists
+    isfile(selection_file(seed)) && error("$(selection_file(seed)) exists: delete it or choose another seed.")
+
+    # Read the pool of candidate houses and their fuse sizes
     facility_df = CSV.read(joinpath(INPUT_PATH, "facility.csv"), DataFrame)
     fuse = Dict(String(r.facility_id) => r.contract_fuse_size for r in eachrow(facility_df))
     header = String.(propertynames(CSV.File(joinpath(INPUT_PATH, HOUSES_FILE); limit=1)))  # house ids only
@@ -61,8 +67,8 @@ function make_house_selection(; n_houses, seed, evshift_weeks = 2, pool = POOL_F
     return df
 end
 
-# Final selection (fixed by the first 2-EV run), or nothing if not made yet
-read_final_selection(seed) = isfile(final_selection_file(seed)) ? read_selection(final_selection_file(seed)) : nothing
+# Final selection (fixed by the first 2-EV run)
+read_final_selection(seed) = read_selection(final_selection_file(seed))
 
 # Candidate houses (before the final selection)
 read_candidates(seed) = read_selection(selection_file(seed))

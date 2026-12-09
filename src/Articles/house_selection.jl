@@ -3,9 +3,11 @@
 
 using CSV, DataFrames, JSON3, Random
 
-const WEEK_STEPS = 7 * 96                      # 15-min steps per week
-selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed).csv")
-final_selection_file(seed) = joinpath(INPUT_PATH, "house_selection_seed$(seed)_final.csv")
+const WEEK_STEPS = 7 * 96                                       # 15-min steps per week
+const SELECTION_DIR = joinpath(INPUT_PATH, "house_selection")   # candidate and final house selections per seed
+
+selection_file(seed) = joinpath(SELECTION_DIR, "old_seed$(seed)", "house_selection_seed$(seed).csv")
+final_selection_file(seed) = joinpath(SELECTION_DIR, "old_seed$(seed)", "house_selection_seed$(seed)_final.csv")
 pool_file() = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")    # old: house_pool_representative.csv
 
 """make_house_selection(; n_houses, seed=RANDOM_SEED, evshift_weeks=2, pool=pool_file())

@@ -46,24 +46,35 @@ function prepare_output_folder(cfg, area::Symbol; root = OUTPUT_PATH)
 end
 
 # --- Run ---
-# Run every house of the selection in each area of cfg.data.area (config files: see load_configs, e.g. runmodel("test.toml"))
-# Selection: `selection` (a selection CSV, for tests), else Input/house_selection_seed<seed>_final.csv
-# Returns Dict((area, profile) => (; status, total_cost, peak, results)): total_cost in €, peak in kW per month
+# Run each house of the selection in each area (selection: `selection`, else the final one in Input/house_selection/;
+# without it, a full-year 2-EV run fixes it and saves it to <root>/Seed<seed>/).
+# Returns Dict((area, profile) => (; status, total_cost, peak, results))
 function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     cfg = load_configs(config_files...)
     (; save, verbose) = cfg.run
     seed = cfg.run.random_seed
 
     # House selection
+    pending = joinpath(root, "Seed$seed", basename(final_selection_file(seed)))     # selection fixed by this run, not yet in Input/
+    fixing  = false
     if selection !== nothing
         isfile(selection) || error("Selection file $selection not found.")
         houses_df = read_selection(selection)
         println("Using the house selection $selection: $(nrow(houses_df)) houses.")
-    else
+    elseif isfile(final_selection_file(seed))
         houses_df = read_final_selection(seed)
-        houses_df === nothing && error("No final selection $(final_selection_file(seed)): the first 2-EV run makes it.")
         println("Using the final house selection: $(nrow(houses_df)) houses ($(final_selection_file(seed))).")
+    else
+        isfile(pending) && error("No final selection in Input/house_selection/, but $pending exists: move it there to use it.")
+        isfile(selection_file(seed)) || error("No house selection: run make_house_selection(n_houses = ..., seed = $seed) first.")
+        cfg.ev.n == 2 || error("No final selection yet: run 2 EVs first (it fixes the houses for all runs).")
+        (cfg.run.first_step, cfg.run.last_step) == (1, 35040) ||
+            error("No final selection yet: the run that fixes it must cover the full year.")
+        houses_df = read_candidates(seed)
+        fixing    = true
+        println("Fixing the house selection: first $(houses_df.n_houses[1]) of $(nrow(houses_df)) candidates that solve with 2 EVs.")
     end
+    n_target = fixing ? houses_df.n_houses[1] : nrow(houses_df)                     # houses to keep
 
     # Input data, read once for all houses
     println("Reading input data...")
@@ -78,14 +89,19 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
         println("\n=============== Running model for area: $area with tariff: $(cfg.tariff.power) ===============")
         output_folder = save ? prepare_output_folder(cfg, area; root) : nothing
 
+        solved = Int[]          # rows of houses_df that solved (fixing only)
+
         for (i, row) in enumerate(eachrow(houses_df))
+            fixing && length(solved) == n_target && break
+
             load_profile = Symbol(row.profile)
             fuse_size = row.fuse
             key       = (area, load_profile)
             spec      = ev_spec(row, cfg.ev.n)
             ev_ids    = first.(spec)
             ev_shifts = Dict(spec)
-            println("\nRun $i/$(nrow(houses_df)) | area=$area | load=$load_profile | fuse=$(fuse_size)A | EV=$(isempty(spec) ? "none" : join([ev_name(e, s) for (e, s) in spec], ", "))")
+            println("\nRun $i/$(nrow(houses_df)) | area=$area | load=$load_profile | fuse=$(fuse_size)A | " *
+                    "EV=$(isempty(spec) ? "none" : join([ev_name(e, s) for (e, s) in spec], ", "))")
 
             t_build = @elapsed begin
                 model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg;
@@ -106,15 +122,14 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
                 catch err
                     @warn "No IIS: $(sprint(showerror, err))"
                 end
-                if selection === nothing
-                    @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", ")), a house of the final selection: " *
-                          "this run will NOT have the same houses as the others (REGAL needs matching sets)."
-                else
-                    @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", "))."
-                end
+                note = fixing ? ": house left out of the selection." :
+                       selection === nothing ? ", a house of the final selection: this run will NOT have the same houses as the others (REGAL needs matching sets)." : "."
+                @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", "))" * note
                 all_results[key] = (; status, total_cost = missing, peak = missing, results = missing)
                 continue
             end
+
+            fixing && push!(solved, i)
 
             # Results (kWh/15-min)
             (; TIME, loadHH) = params
@@ -124,7 +139,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
 
             # Logged EV charging (grid side) for the baseline; 0 without EVs (kWh/15-min)
             loggedEV(t) = params.use_EV ? sum(params.logged_chargeEV[ev][t] for ev in params.EV) : 0.0
-            
+
             results_df = DataFrame(
                 time      = collect(TIME),
                 load      = [round(loadHH[t], digits=2) for t in TIME],
@@ -157,6 +172,17 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
 
             peak = Dict(m => value(Peak[m]) for m in MONTHS)
             all_results[key] = (; status, total_cost, peak, results = save ? missing : results_df)   # saved runs: the CSV is the result
+        end
+
+        if fixing
+            # The houses that solved become the final selection, also for the next areas of this run
+            length(solved) < n_target && @warn "Only $(length(solved)) of $(nrow(houses_df)) candidates solved, fewer than $n_target."
+            final = houses_df[solved, :]
+            final.order = 1:nrow(final)
+            mkpath(dirname(pending))
+            CSV.write(pending, final)
+            println("\nSaved the final house selection ($(nrow(final)) houses): $pending\nMove it to Input/house_selection/ to use it in later runs.")
+            houses_df, fixing = final, false
         end
     end
 

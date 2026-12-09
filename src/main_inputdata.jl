@@ -3,9 +3,10 @@
 const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "Input"))
 const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "Output"))
 
-# House pool and load profiles (kWh per 15 min, one column per facility id)
+# House pool, load profiles (kWh per 15 min, one column per house) and selections (candidates and final, per seed)
 const POOL_FILE = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")
 const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
+const SELECTION_DIR = joinpath(INPUT_PATH, "house_selection")
 
 # EV data (one column per EV, 15-min steps); all EVs in these files are used
 const EV_FOLDER = joinpath(INPUT_PATH, "ev_data")
