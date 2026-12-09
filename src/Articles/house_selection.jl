@@ -12,9 +12,9 @@ pool_file() = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")    # old: 
 
 """make_house_selection(; n_houses, seed=RANDOM_SEED, evshift_weeks=2, pool=pool_file())
 
-Write `Input/house_selection_seed<seed>.csv`: the candidate houses in the order of `pool` (column `profile`; quality-
+Write `Input/house_selection/old_seed<seed>/house_selection_seed<seed>.csv`: the candidate houses in the order of `pool` (column `profile`; quality-
 checked houses ordered so that every first part has the national share of houses without electric heating, see
-`Input/house_pool/pool.py`; v2 from clean_houses.py, first 1,000 ~13 MWh), or with `pool=nothing` all houses with a known fuse size in a random (seeded) order,
+`Input/house_pool/pool.py`; v2: first 1,000 ~13 MWh), or with `pool=nothing` all houses with a known fuse size in a random (seeded) order,
 each with two different EVs (`ev_1`, `ev_2`) and a whole-week time shift for each (`shift_1`, `shift_2`). EVs are
 assigned from seeded shuffles of all EVs, one pass after the other. When there are fewer EVs than 2 x houses, each
 further pass uses the next shift of 0, +1, -1, +2, -2, ... weeks (up to evshift_weeks), so a reused car charges on

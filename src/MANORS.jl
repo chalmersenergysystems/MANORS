@@ -1,9 +1,10 @@
 module MANORS
 
-export makeparameters, makevariables, makeconstraints, makemodel, runmodel
+export makeparameters, makevariables, makeconstraints, makemodel
+export make_house_selection, runmodel
 
 using DataFrames, JuMP, Dates, Random
-import CSV, XLSX, HiGHS, Gurobi, TOML
+import CSV, HiGHS, Gurobi, TOML
 
 const AxisArray = Containers.DenseAxisArray
 

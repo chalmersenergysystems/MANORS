@@ -2,10 +2,13 @@ import pandas as pd
 from pathlib import Path
 from functools import reduce
 
+# Aggregated home charging of the collective tariff runs (2021 prices), per area
+DATA_DIR = Path(__file__).resolve().parent / "Input" / "charge_bytariff_byarea" / "2021" / "charge_T3"
+
 dfs = []
 
 for pricearea in ["SE1", "SE2", "SE3", "SE4"]:
-    file = r"C:\Users\perottie\Desktop\charge_bytariff_byarea\2021\charge_T3\{pricearea}_aggregates_charge.csv".format(pricearea=pricearea)
+    file = DATA_DIR / f"{pricearea}_aggregates_charge.csv"
 
     df = pd.read_csv(file)
 
@@ -49,4 +52,4 @@ print(min(result["value"]))
 print(result)
 
 # Save
-result.to_csv(r"C:\Users\perottie\Desktop\charge_bytariff_byarea\2021\charge_T3\all_home_charge_collective_2021.csv", index=False)
+result.to_csv(DATA_DIR / "all_home_charge_collective_2021.csv", index=False)

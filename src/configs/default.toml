@@ -3,7 +3,7 @@
 [run]
 first_step = 1          # first 15-min step of the horizon (1 … 35040)
 last_step  = 35040      # last 15-min step (35040 = full year)
-random_seed = 18        # house/EV selection: Input/house_selection_seed<seed>[_final].csv
+random_seed = 18        # house/EV selection: Input/house_selection/house_selection_seed<seed>[_final].csv
 save        = true      # write result CSVs and config.toml into the output folder
 verbose     = false     # build and solve times per house
 

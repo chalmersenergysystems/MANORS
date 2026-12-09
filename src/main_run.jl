@@ -47,7 +47,7 @@ end
 
 # --- Run ---
 # Run each house of the selection in each area (selection: `selection`, else the final one in Input/house_selection/;
-# without it, a full-year 2-EV run fixes it and saves it to <root>/Seed<seed>/).
+# without it, a full-year 2-EV run fixes it and saves it to Input/house_selection/).
 # Returns Dict((area, profile) => (; status, total_cost, peak, results))
 function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     cfg = load_configs(config_files...)
@@ -55,7 +55,6 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     seed = cfg.run.random_seed
 
     # House selection
-    pending = joinpath(root, "Seed$seed", basename(final_selection_file(seed)))     # selection fixed by this run, not yet in Input/
     fixing  = false
     if selection !== nothing
         isfile(selection) || error("Selection file $selection not found.")
@@ -65,16 +64,15 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
         houses_df = read_final_selection(seed)
         println("Using the final house selection: $(nrow(houses_df)) houses ($(final_selection_file(seed))).")
     else
-        isfile(pending) && error("No final selection in Input/house_selection/, but $pending exists: move it there to use it.")
         isfile(selection_file(seed)) || error("No house selection: run make_house_selection(n_houses = ..., seed = $seed) first.")
         cfg.ev.n == 2 || error("No final selection yet: run 2 EVs first (it fixes the houses for all runs).")
         (cfg.run.first_step, cfg.run.last_step) == (1, 35040) ||
             error("No final selection yet: the run that fixes it must cover the full year.")
         houses_df = read_candidates(seed)
+        n_target  = houses_df.n_houses[1]           # houses to keep
         fixing    = true
-        println("Fixing the house selection: first $(houses_df.n_houses[1]) of $(nrow(houses_df)) candidates that solve with 2 EVs.")
+        println("Fixing the house selection: first $n_target of $(nrow(houses_df)) candidates that solve with 2 EVs.")
     end
-    n_target = fixing ? houses_df.n_houses[1] : nrow(houses_df)                     # houses to keep
 
     # Input data, read once for all houses
     println("Reading input data...")
@@ -176,12 +174,14 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
 
         if fixing
             # The houses that solved become the final selection, also for the next areas of this run
-            length(solved) < n_target && @warn "Only $(length(solved)) of $(nrow(houses_df)) candidates solved, fewer than $n_target."
+            length(solved) < n_target && @warn "Only $(length(solved)) of $(nrow(houses_df)) candidates solved, fewer than $n_target: " *
+                                               "delete $(final_selection_file(seed)) and add candidates to rerun."
             final = houses_df[solved, :]
             final.order = 1:nrow(final)
-            mkpath(dirname(pending))
-            CSV.write(pending, final)
-            println("\nSaved the final house selection ($(nrow(final)) houses): $pending\nMove it to Input/house_selection/ to use it in later runs.")
+
+            CSV.write(final_selection_file(seed), final)
+            println("\nSaved the final house selection ($(nrow(final)) houses): $(final_selection_file(seed))")
+
             houses_df, fixing = final, false
         end
     end

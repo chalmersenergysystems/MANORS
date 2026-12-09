@@ -4,130 +4,121 @@
 
 ## Description
 
-MANORS is built around a shared optimization architecture (`makeparameters()`, `makevariables()`, `makeconstraints()`, `makemodel()`, `runmodel()`) that minimizes a household's (or a group of households') total annual electricity cost. Individual technology modules and tariff designs can be added, swapped, or removed on top of this shared core without changing its overall structure.
+MANORS minimizes the electricity cost of each household over the chosen horizon, at 15-minute resolution and with perfect foresight. It is a Julia package built on JuMP, solved with Gurobi or HiGHS.
 
-The two model versions currently implemented in this framework both focus on **EV charging**: they minimize electricity purchase cost (based on hourly area spot prices), public EV charging cost, and a monthly power tariff, subject to a main fuse limit, an EV battery state-of-charge balance, and EV home/away availability profiles. Other technology modules — such as the earlier PV generation + home battery (BESS) variant kept in [MANORS_loop.jl](src/MANORS_loop.jl)/[MANORS_multithread.jl](src/MANORS_multithread.jl) — are examples of the kind of add-on modules the framework is designed to accommodate.
+The model has a shared structure (`makeparameters`, `makevariables`, `makeconstraints`, `makemodel`, `runmodel`). The house core is always on: household load, grid purchase, main fuse limit, energy balance, electricity cost and a monthly power tariff. Extensions add their own parameters, variables, constraints, energy-balance terms and cost terms on top of the core. The current extension is EV charging (1 or 2 EVs per household, home and public charging).
 
-Input data (load profiles, facility/fuse metadata, EV mobility and charging data, and electricity prices) is read from `Input/`, and results are written as CSV files to `Output/`. EV data is in `Input/ev_data/`: `homeshare.csv`, `tripenergy.csv` and `chargeenergy.csv` (one column per EV, 15-min steps; all EVs in these files are used) and `ID_Category_List_EP.csv` (nominal battery capacity; an EV without one gets the mean of the others).
+The scripts used for the arXiv preprint are kept in [`src/Articles`](src/Articles), with their own [README](src/Articles/README.md).
 
-The following are the main scripts, found in [`src`](src):
+## Repository structure
 
-+ article scripts ([`src/Articles`](src/Articles)), as used for the arXiv preprint (exact submitted state: tag `arxiv-v1`, `git checkout arxiv-v1`):
-    + shared input data loader ([inputdata.jl](src/Articles/inputdata.jl)) — reads prices, load profiles, facility/fuse metadata and EV data, and defines shared constants (`RANDOM_SEED`, `MONTH_TIMESTEPS`, `FUSE_TO_POWER_FACTOR`, `kWh_to_MWh`, ...)
-    + shared house and EV selection ([house_selection.jl](src/Articles/house_selection.jl))
-    + individual power tariff model ([MANORS_powertariff.jl](src/Articles/MANORS_powertariff.jl))
-    + collective power tariff model ([MANORS_collectivetariff.jl](src/Articles/MANORS_collectivetariff.jl))
-    + results post-processing ([postprocess.jl](src/Articles/postprocess.jl))
-+ plotting script ([plot_profiles.py](src/plot_profiles.py))
-+ earlier versions of the framework ([MANORS_singlerun.jl](src/MANORS_singlerun.jl), [MANORS_loop.jl](src/MANORS_loop.jl), [MANORS_multithread.jl](src/MANORS_multithread.jl)), with their input loader ([inputdata.jl](src/inputdata.jl))
-
-
-## Model configurations
-
-This repository currently centers around two configurations built on the shared framework, differing in how the power tariff is applied. As the framework grows, further configurations may add or remove technology modules (e.g. PV, home batteries) alongside or instead of EV charging.
-
-### Individual power tariff ([MANORS_powertariff.jl](src/Articles/MANORS_powertariff.jl))
-
-Each household is optimized **independently**, one at a time, with its own EV(s) assigned to it (1 or 2 per household). Households and EVs come from one shared selection ([house_selection.jl](src/Articles/house_selection.jl)), so that all runs (tariffs, areas, 1 or 2 EVs) use the same households in the same order, and a household with 2 EVs keeps the EV it has in the 1-EV runs as its first EV:
-
-* `make_house_selection(n_houses=...)` writes `Input/house_selection_seed<seed>.csv`: the candidate households in the order of `Input/house_pool/house_pool_v2.csv`, each with two different EVs. The pool (made by `Input/house_pool/pool.py`) holds the quality-checked single-family houses, ordered so that any first part has the national share (20%, Energimyndigheten småhus statistics 2024) of houses without electric heating, judged from the measured winter increase of the load. With `pool=nothing`, all households with a known fuse size are used in a random (seeded) order. If there are fewer EV profiles than needed, they are reused with a whole-week time shift (0, +1, -1, +2, -2 weeks, ...), so a reused car charges on other days.
-* The first 2-EV run goes through this list and keeps the first `n_houses` households that solve; they are saved as `Input/house_selection_seed<seed>_final.csv` and used by all later runs (1-EV runs use each household's first EV). Households of all fuse sizes, also 16A, get 2 EVs.
-
-* Main fuse limit (`maxpower`) is based on the household's own contracted fuse size.
-* One home charger per household (`charger_power`, 11 kW): with 2 EVs, the cars share it (split the power or take turns).
-* A monthly peak (`Peak[m]`) is tracked per household and penalized with a power tariff, `power_tariff`, with three selectable options:
-    * `0` — No Tariff: no additional cost.
-    * `1` — Daytime Tariff: only applies to peaks occurring 7 am-8 pm.
-    * `2` — All Hours Tariff: applies to peaks at any hour.
-* Results are written per household + assigned EV to `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<tariff>/`.
-
-### Collective power tariff ([MANORS_collectivetariff.jl](src/Articles/MANORS_collectivetariff.jl))
-
-All households in the selected area are optimized **jointly**, in a single model.
-
-* Each household still has its own load, fuse-based connection limit, and EV, but the monthly peak (`Peak[m]`) is driven by the **sum** of all households' simultaneous purchased power.
-* Only the "All Hours" collective power tariff is currently implemented (`Tariff3`).
-* Because all households are solved together, this version is far more computationally demanding (one large model per area, instead of many small ones) — diagnostics for build/solve time and model size are printed during `makemodel()`.
-* Results are written per household to `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff3/`.
-
-## Usage
-
-> **Note:** the scripts in `src/Articles` and the earlier versions in `src` are not part of the `MANORS` package (`Project.toml`) and use packages it does not list (`PrettyTables`, `JSON3`, `AxisArrays`). Install those into your global Julia environment (below) before including the scripts.
->
-> Input data (`Input/`) and results (`Output/`) are not distributed with the repository (see `.gitignore`). Simply place your own `Input/` and `Output/` folders at the repository root — all scripts resolve these paths relative to their own location (via `@__DIR__`), so no manual configuration or hardcoded paths are needed regardless of where the repo is cloned.
->
-> [Gurobi](https://www.gurobi.com/) requires a separate commercial license — `HiGHS` works out of the box without one.
-
-### Requirements
-
-* Julia (tested with recent 1.x releases)
-* [HiGHS](https://highs.dev/) (open-source, bundled via the `HiGHS.jl` package) and/or [Gurobi](https://www.gurobi.com/) (requires a license)
-* Julia packages: `JuMP`, `HiGHS`, `Gurobi`, `CSV`, `DataFrames`, `PrettyTables`, `JSON3`, `Random`, `Dates`, `XLSX`, `AxisArrays`
-
-Install them from the Julia REPL, e.g.:
-
-```julia
-using Pkg
-Pkg.add(["JuMP", "HiGHS", "Gurobi", "CSV", "DataFrames", "PrettyTables", "JSON3", "XLSX", "AxisArrays"])
+```
+Project.toml, Manifest.toml   package definition and exact package versions
+src/
+├── MANORS.jl                 package module
+├── main_inputdata.jl         paths, constants and input readers (prices, load profiles, tariff table)
+├── main_model.jl             configuration loader and house core (parameters, variables, constraints, model)
+├── house_selection.jl        candidate and final house selections, with the EVs of each house
+├── main_run.jl               runmodel: runs every house, writes the results and config.toml
+├── ev_inputdata.jl           EV input data
+├── ev_extension.jl           EV extension: home and public charging, state of charge
+├── configs/                  default.toml (every key with its default), test.toml, scenarios/
+├── scripts/build_tariffs.jl  builds the per-kWh tariff table (not part of the package)
+├── Articles/                 scripts of the arXiv preprint (tag arxiv-v1), not part of the package
+├── MANORS_*.jl, inputdata.jl earlier versions, kept for reference
+└── plot_profiles.py          plotting of result profiles
 ```
 
-### Running a model
+## Installation
 
-Navigate to the repository root and include the desired script, then call `runmodel()`:
+Requirements: Julia 1.13 and a solver. [HiGHS](https://highs.dev/) is open source and installed with the package. [Gurobi](https://www.gurobi.com/) requires a separate license.
 
-```julia
-cd("path/to/MANORS")
-
-include("src/Articles/MANORS_powertariff.jl")
-make_house_selection(n_houses=1000)    # once: candidate households and EVs (individual power tariff version)
-runmodel()                              # first run: 2 EVs (fixes the households), then any other run
-```
-
-or for the collective version:
+From the repository root:
 
 ```julia
-include("src/Articles/MANORS_collectivetariff.jl")
-runmodel()
+] activate .
+] instantiate
 ```
 
-`runmodel()` interactively prompts for:
+## Configuration
 
-1. **Solver** — `HiGHS` or `Gurobi`
-2. **Area** — `SE1`, `SE2`, `SE3`, `SE4`, or `all`
-3. **Tariff option** (individual power tariff version only) — `0` (No Tariff), `1` (Daytime Tariff), or `2` (All Hours Tariff)
-4. **Number of EVs per household** (individual power tariff version only) — `1` or `2`
+Runs are configured with TOML files in `src/configs/`:
 
-### Output
+* `default.toml` lists every key with its default value and unit, in the tables `[run]`, `[data]`, `[solver]`, `[tariff]` and `[ev]`.
+* Override files hold only the keys that change, e.g. `test.toml` (January only), `scenarios/{no,daytime,allhours}-tariff.toml` (power tariff) and `scenarios/2ev.toml` (2 EVs per house).
+* `runmodel` merges the files in order (later files win) and rejects unknown keys and wrong types.
+* The merged configuration is saved as `config.toml` in every output folder. A run stops if its output folder holds results of a different configuration.
 
-Each run produces one CSV file per household (and its assigned EV), named `MANORS_<area>_<profile>_EV_<ev_id>_Tariff<tariff>.csv`, with columns:
+The default solver is Gurobi. Without a Gurobi license, set `name = "HiGHS"` in `[solver]` of an override file.
 
-| Column              | Description                                                 |
-|---------------------|-------------------------------------------------------------|
-| `time`              | Timestep index (15-min resolution, 1:35040 over a year)     |
-| `load`              | Household baseline load (kWh/15-min)                        |
-| `buy`               | Total power purchased from the grid (kWh/15-min)            |
-| `baseline`          | Household load + originally logged EV charging (kWh/15-min) |
-| `optimized`         | Household optimized netload (kWh/15-min)                    |
-| `demand_ev`         | EV driving energy demand (kWh/15-min)                       |
-| `logged_ev`         | Originally logged EV charging profile (kWh/15-min)          |
-| `charge_ev`         | Optimized home EV charging (kWh/15-min)                     |
-| `public_charge_ev`  | Optimized public EV charging (kWh/15-min)                   |
-| `soc_ev`            | EV battery state of charge (kWh)                            |
+Main settings:
 
-With 2 EVs per household (individual power tariff version), the five EV columns are written per EV with suffixes `_1` and `_2` (e.g. `charge_ev_1`, `charge_ev_2`), `baseline` includes the logged charging of both EVs, the file name lists both EVs (`EV_<ev_1>_<ev_2>`) and the output folder gets a `_2EV` suffix (`Seed<seed>_<area>_Tariff<tariff>_2EV`). A reused, time-shifted EV appears in file names with its shift, e.g. `b32w+1`.
+| Key | Meaning |
+|---|---|
+| `[data] price_year`, `area` | NordPool price year (2021–2024) and bidding area (`SE1`…`SE4` or `all`) |
+| `[tariff] power`, `power_value` | power tariff on the monthly peak: `none`, `daytime` (07–20) or `allhours`, in €/kW/month |
+| `[tariff] kwh_charges`, `vat`, `year` | per-kWh transfer fee and energy tax of the area, VAT factor on purchases, tariff year |
+| `[ev] n` | EVs per household: 0, 1 or 2 |
 
-Files are saved under `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<tariff>/` (individual power tariff, `tariff` = 0/1/2) or `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff3/` (collective power tariff) — see [Post-processing](#post-processing) below to aggregate and visualize results.
+## Running
 
-### Post-processing
+```julia
+using MANORS
+make_house_selection(n_houses = 1000, seed = 18)        # once per seed: candidate houses, each with 2 EVs
+runmodel("scenarios/2ev.toml")                          # first run: full year, 2 EVs, fixes the house selection
+# then any run, e.g.:
+runmodel("scenarios/daytime-tariff.toml")               # 1 EV per house (default), daytime power tariff
+runmodel("scenarios/daytime-tariff.toml", "scenarios/2ev.toml")   # 2 EVs, daytime power tariff
+runmodel("test.toml")                                   # January only, for tests
+```
 
-[postprocess.jl](src/Articles/postprocess.jl) aggregates the per-household CSVs written by the two tariff models above. Run in this order:
+Config files are combined in the order given; each adds its keys to `default.toml`.
 
-1. `build_netload_profiles(seed)` — adds an `optimized` (net grid draw) column to every raw per-household run CSV.
-2. `collect_results(seed, tariff, area; n_ev=1)`, or interactively `collect_results()` — aggregates all households in an area into per-metric wide CSVs (one column per household), written to `Output/Seed<seed>/Aggregates/Seed<seed>_Tariff<tariff>/` (`n_ev=2`: the 2-EV runs, folders with suffix `_2EV`; `metrics=["houseload", "baseline", "optimized"]` writes only the aggregates REGAL reads, each ~170 MB for 1,000 houses). With a final household selection, the columns follow its order (the same households in the same order for every tariff, area and number of EVs), and `<area>_ev_mapping.csv` gives the household and EV(s) of each column.
-3. `find_peaks()` — cross-seed summary of monthly peak (import) and dip (export) power per area/household, written to `Output/Aggregates/Summary/`.
-4. `compare_tariffs_monthly()` — compact monthly peak/dip comparison across all 4 tariff options (No/Daytime/All Hours/Collective Tariff).
-5. `average_areas(seed, tariff)` — averages a seed's per-area aggregates (SE1-SE4) into a single Sweden-wide series.
+House selection:
 
-> **Note:** `load_profiles()` and `build_profiles()`, in the same file, are obsolete leftovers from an earlier PV + home battery (BESS) model variant ([MANORS_loop.jl](src/MANORS_loop.jl) / [MANORS_multithread.jl](src/MANORS_multithread.jl)) and are unrelated to the two tariff models above; they are kept only for reference.
+* `make_house_selection` writes `Input/house_selection/house_selection_seed<seed>.csv`: the candidate houses in the order of the house pool (`Input/house_pool/house_pool_v2.csv`), each with two different EVs. If there are fewer EV profiles than needed, they are reused with a whole-week time shift (0, +1, -1, +2, -2 weeks, ...).
+* The first full-year 2-EV run goes through the candidates in order and keeps the first `n_houses` that solve. The power tariff does not affect which houses solve, so any tariff can be used for this run; its results are saved as usual. It saves the selection as `Input/house_selection/house_selection_seed<seed>_final.csv`, used by all later runs, so every run lists the same houses in the same order. 1-EV runs use the first EV of each house.
 
-Use [plot_profiles.py](src/plot_profiles.py) to visualize the resulting profiles.
+## Input
+
+`Input/` is not distributed with the repository. Place it at the repository root; all paths are resolved from the package location. The package reads:
+
+| Path in `Input/` | Content |
+|---|---|
+| `supersecret_elprice<year>.csv` | NordPool hourly spot prices SE1–SE4 (€/MWh), mapped to a synthetic 2023 calendar |
+| `all_fuse_safe_houses_v2.csv` | household load profiles (kWh/15-min, one column per house) |
+| `facility.csv` | contracted main fuse size per house |
+| `house_pool/house_pool_v2.csv` | ordered pool of candidate houses |
+| `house_selection/` | candidate and final house selections per seed |
+| `ev_data/` | `homeshare.csv`, `tripenergy.csv`, `chargeenergy.csv` (one column per EV, 15-min steps) and `ID_Category_List_EP.csv` (nominal battery capacity) |
+| `tariffs/tariffs_<year>.csv` | per-kWh transfer fee and energy tax per area (€/MWh excl. VAT), needed with `kwh_charges = true` |
+
+The tariff table is built from the tariff record `Input/tariffs/tariff_record_2026.xlsx`, from the repository project:
+
+```julia
+include("src/scripts/build_tariffs.jl")
+build_tariffs(2026)
+```
+
+## Output
+
+Each run writes one CSV per household to
+
+`Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_PT<value>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
+
+with `k` = 0 (no power tariff), 1 (daytime) or 2 (all hours), and `_PT<value>` if `power_value` differs from 7.4 €/kW/month. The folder also holds `config.toml`.
+
+| Column | Description |
+|---|---|
+| `time` | time step (15-min, 1:35040 over a year) |
+| `load` | household load (kWh/15-min) |
+| `buy` | electricity bought from the grid (kWh/15-min) |
+| `baseline` | household load + logged EV charging (kWh/15-min) |
+| `optimized` | optimized net grid draw (kWh/15-min) |
+| `demand_ev` | EV driving energy (kWh/15-min) |
+| `logged_ev` | logged EV charging, as energy drawn from the grid (kWh/15-min) |
+| `charge_ev` | optimized home charging, into the battery (kWh/15-min) |
+| `public_charge_ev` | optimized public charging, into the battery (kWh/15-min) |
+| `soc_ev` | EV battery state of charge (kWh) |
+
+Without EVs, only the first five columns are written. With 2 EVs, the five EV columns are written per EV with suffixes `_1` and `_2`. A reused, time-shifted EV appears in file names with its shift, e.g. `b32w+1`.

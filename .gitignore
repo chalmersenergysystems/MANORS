@@ -4,6 +4,7 @@ Plots/
 *.csv
 *.xlsx
 *.md
+!src/Articles/README.md
 workspace.jl
 help.jl
 wip_ev.jl
