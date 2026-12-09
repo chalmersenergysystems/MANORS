@@ -3,7 +3,7 @@ from pathlib import Path
 from functools import reduce
 
 # Aggregated home charging of the collective tariff runs (2021 prices), per area
-DATA_DIR = Path(__file__).resolve().parent / "Input" / "charge_bytariff_byarea" / "2021" / "charge_T3"
+DATA_DIR = Path(__file__).resolve().parent / "Output" / "charge_bytariff_byarea" / "2021" / "charge_T3"
 
 dfs = []
 

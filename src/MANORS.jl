@@ -2,6 +2,7 @@ module MANORS
 
 export makeparameters, makevariables, makeconstraints, makemodel
 export make_house_selection, runmodel
+export collect_results, find_peaks, compare_tariffs, average_over_areas 
 
 using DataFrames, JuMP, Dates, Random
 import CSV, HiGHS, Gurobi, TOML
@@ -14,7 +15,10 @@ include("main_model.jl")
 include("house_selection.jl")
 include("main_run.jl")
 
-# Extensions: input data + model terms
+# Postprocess: results, peaks, tariff comparison, averages
+include("postprocess.jl")
+
+# PV extension: input data + model terms
 include("ev_inputdata.jl")
 include("ev_extension.jl")
 

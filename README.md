@@ -122,3 +122,18 @@ with `k` = 0 (no power tariff), 1 (daytime) or 2 (all hours), and `_PT<value>` i
 | `soc_ev` | EV battery state of charge (kWh) |
 
 Without EVs, only the first five columns are written. With 2 EVs, the five EV columns are written per EV with suffixes `_1` and `_2`. A reused, time-shifted EV appears in file names with its shift, e.g. `b32w+1`.
+
+## Post-processing
+
+The run set by the config files is aggregated per area, with the houses in the order of the final selection:
+
+```julia
+collect_results("scenarios/daytime-tariff.toml")      # Output/Seed<seed>/Aggregates/Seed<seed>_Tariff<k>[_1EV|_2EV]/
+find_peaks("scenarios/daytime-tariff.toml")           # monthly peaks and dips (kW) → Output/Seed<seed>/Summary/
+compare_tariffs("scenarios/daytime-tariff.toml")      # monthly peak of all houses per power tariff → Summary/
+average_over_areas("scenarios/daytime-tariff.toml")   # unweighted average of the four areas → Summary/
+```
+
+`collect_results` writes `<area>_aggregates_<metric>.csv` (one column per house, `x1`, `x2`, …, and their `sum`) and
+`<area>_ev_mapping.csv` (house and EVs of each column). With 2 EVs, the EV metrics are summed over both EVs.
+`metrics = ["houseload", "baseline", "optimized"]` writes only the aggregates REGAL reads.
