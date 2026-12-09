@@ -11,6 +11,10 @@ const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
 const EV_FOLDER = joinpath(INPUT_PATH, "ev_data")
 all_ev_ids() = [c for c in String.(propertynames(CSV.File(joinpath(EV_FOLDER, "chargeenergy.csv"); limit=1))) if c ∉ ("id_timestamp", "time")]
 
+# Per-kWh tariff table: €/MWh excl. VAT per area × dwelling × component, built by scripts/build_tariffs.jl
+const TARIFF_DIR = joinpath(INPUT_PATH, "tariffs")
+tariff_file(year::Int) = joinpath(TARIFF_DIR, "tariffs_$(year).csv")
+
 # --- Core model constants ---
 # Conversion factor from fuse size (A) to max power (kW), assuming tri-phase and 400V
 const FUSE_TO_POWER_FACTOR = sqrt(3) * 0.4
@@ -124,4 +128,12 @@ function read_input_data(year::Int)
     profiles = (; loadHH)
 
     return (; price, profiles, facility_df)
+end
+
+# Tariff table of `year` as Dict((area, dwelling, component) => €/MWh excl. VAT), e.g. (:SE3, :house, :transfer)
+function read_tariffs(year::Int)
+    file = tariff_file(year)
+    isfile(file) || error("No tariff table $file: run scripts/build_tariffs.jl for $year first.")
+    df = CSV.read(file, DataFrame)
+    return Dict((Symbol(r.elomrade), Symbol(r.dwelling), Symbol(r.component)) => Float64(r.value_eur_mwh_excl_vat) for r in eachrow(df))
 end

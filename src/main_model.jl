@@ -38,14 +38,22 @@ function load_configs(files...)
     # Value checks (all reported at once)
     check(ok, msg) = ok || push!(errs, msg)
     check(1 <= run.first_step <= run.last_step <= 35040, "[run] need 1 <= first_step <= last_step <= 35040, got $(run.first_step), $(run.last_step)")
-    check(data.price_year in 2021:2024, "[data] price_year must be 2021 … 2024, got $(data.price_year)")
+    check(data.price_year in 2021:2024, "[data] price_year must be between 2021 and 2024, got $(data.price_year)")
     check(data.area in ("SE1", "SE2", "SE3", "SE4", "all"), "[data] area must be SE1, SE2, SE3, SE4 or all, got \"$(data.area)\"")
     check(solver.name in ("Gurobi", "HiGHS"), "[solver] name must be Gurobi or HiGHS, got \"$(solver.name)\"")
     check(tariff.power in ("none", "daytime", "allhours"), "[tariff] power must be none, daytime or allhours, got \"$(tariff.power)\"")
     check(tariff.power_value >= 0, "[tariff] power_value must be >= 0 €/kW/month, got $(tariff.power_value)")
+    check(tariff.vat >= 1.0, "[tariff] vat must be >= 1.0, got $(tariff.vat)")
+    check(tariff.year in 2021:2027, "[tariff] year must be between 2021 and 2027, got $(tariff.year)")
 
+    # Warnings for unusual but allowed configurations
+    # Allowed (power_value has no effect with power = none)
     tariff.power == "none" && tariff.power_value != 7.4 &&
         @warn "[tariff] power_value = $(tariff.power_value) has no effect with power = none (results equal the plain Tariff0 run)."
+    # Allowed (spot prices and tariff record cover different years), but easy to miss
+    tariff.kwh_charges && tariff.year != data.price_year &&
+        @warn "[tariff] year = $(tariff.year) differs from [data] price_year = $(data.price_year): " *
+              "$(data.price_year) spot prices with $(tariff.year) energy tax and exchange rate."
 
     return (; cfg..., 
             solver = (; solver..., name = Symbol(solver.name)),
@@ -60,15 +68,20 @@ config_dict(x::Symbol)     = String(x)
 config_dict(x)             = x
 
 # Parameters of one house; every time series is indexed by step t in TIME
-function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs)
+function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs, tariffs=nothing)
     (; first_step, last_step) = cfg.run
-    (; power, power_value) = cfg.tariff     # power_value: €/kW/month
+    (; kwh_charges, vat, power, power_value) = cfg.tariff               # vat: factor (1.0 = off), power_value: €/kW/month
     (; price, profiles) = inputs
 
     TIME    = first_step:last_step
     DAYTIME = [t for t in TIME if (t - 1) % 96 in 28:79]                # 07:00-19:45 of each day
 
     elprice      = AxisArray(getproperty(price, area)[TIME], TIME)      # €/MWh, spot price excl. VAT
+    kwh_charges && tariffs === nothing && error("kwh_charges = true needs the tariff table: pass tariffs = read_tariffs(cfg.tariff.year).")
+    # Price of a bought kWh as the household pays it: VAT on spot + per-kWh grid charges (house rates of the area)
+    transfer, energy_tax = kwh_charges ? (tariffs[(area, :house, :transfer)], tariffs[(area, :house, :energy_tax)]) : (0.0, 0.0)  # €/MWh excl. VAT
+    buy_price    = AxisArray([vat * (elprice[t] + transfer + energy_tax) for t in TIME], TIME)    # €/MWh incl. VAT
+
     loadHH       = profiles.loadHH[TIME, load_profile]                  # kWh/15-min; rows keyed by step (profile time column)
 
     maxpower     = fuse_size * FUSE_TO_POWER_FACTOR                     # kW, fuse limit
@@ -78,7 +91,7 @@ function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs)
     TIMESLICES   = power == :none    ? Int[]   :                        # steps that set the monthly peak
                    power == :daytime ? DAYTIME : TIME
 
-    core = (; TIME, TIMESLICES, loadHH, elprice, maxpower, overload_tol, power_tariff)
+    core = (; TIME, TIMESLICES, loadHH, buy_price, maxpower, overload_tol, power_tariff)
 
     return core
 end
@@ -98,7 +111,7 @@ end
 
 # Define main constraints: household energy balance, monthly peak for power tariff, and total cost
 function makeconstraints(model, vars, params)
-    (; TIME, TIMESLICES, loadHH, elprice, power_tariff) = params
+    (; TIME, TIMESLICES, loadHH, buy_price, power_tariff) = params
     (; TotCost, Buy, Peak) = vars
 
     @constraints model begin
@@ -109,7 +122,7 @@ function makeconstraints(model, vars, params)
             Peak[m] >= Buy[t] * 4                                                   # kW
         
         Totalcosts,
-            TotCost == sum(Buy[t] * elprice[t] for t in TIME) * kWh_to_MWh +
+            TotCost == sum(Buy[t] * buy_price[t] for t in TIME) * kWh_to_MWh +
                        sum(Peak[m] * power_tariff for m in MONTHS)                   # €
     end
 

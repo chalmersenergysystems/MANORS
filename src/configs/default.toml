@@ -17,3 +17,6 @@ name = "Gurobi"         # "Gurobi" | "HiGHS" (attributes in set_solver)
 [tariff]
 power       = "none"    # power tariff: "none" | "daytime" (07–20) | "allhours" → output Tariff0 / Tariff1 / Tariff2
 power_value = 7.4       # €/kW/month on the monthly peak
+kwh_charges = false     # per-kWh grid charges on Buy: transfer fee + energy tax per bidding area (€/MWh excl. VAT, from Input/tariffs/tariffs_<year>.csv, made by src/scripts/build_tariffs.jl); intended runs: true
+vat = 1.0               # VAT factor on everything bought (spot + transfer + energy tax), 1.0 = off; intended runs: 1.25. Never applied to sales
+year = 2026             # tariff year (energy tax, exchange rate, high-load share; grid rates are always the 2026 record); may differ from data.price_year

@@ -62,6 +62,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     # Input data, read once for all houses
     println("Reading input data...")
     inputs = read_input_data(cfg.data.price_year)
+    tariffs = cfg.tariff.kwh_charges ? read_tariffs(cfg.tariff.year) : nothing      # €/MWh excl. VAT per area × dwelling
 
     areas = cfg.data.area == :all ? [:SE1, :SE2, :SE3, :SE4] : [cfg.data.area]
     all_results = Dict{Tuple, Any}()
@@ -77,7 +78,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
             println("\nRun $i/$(nrow(houses_df)) | area=$area | load=$load_profile | fuse=$(fuse_size)A")
 
             t_build = @elapsed begin
-                model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg; inputs)
+                model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg; inputs, tariffs)
             end
             t_solve = @elapsed optimize!(model)
             verbose && println("Build $(round(t_build, digits=2)) s, solve $(round(t_solve, digits=2)) s")
