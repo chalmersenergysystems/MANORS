@@ -20,3 +20,10 @@ power_value = 7.4       # €/kW/month on the monthly peak
 kwh_charges = false     # per-kWh grid charges on Buy: transfer fee + energy tax per bidding area (€/MWh excl. VAT, from Input/tariffs/tariffs_<year>.csv, made by src/scripts/build_tariffs.jl); intended runs: true
 vat = 1.0               # VAT factor on everything bought (spot + transfer + energy tax), 1.0 = off; intended runs: 1.25. Never applied to sales
 year = 2026             # tariff year (energy tax, exchange rate, high-load share; grid rates are always the 2026 record); may differ from data.price_year
+
+[ev]
+n                    = 1      # EVs per house: 0, 1 or 2 (the house selection assigns ev_1, ev_2; 1 EV uses ev_1)
+charger_power        = 11.0   # kW, home charger, one per house, shared by the EVs; 3.7 (16 A, 1-phase), 11 (16 A, 3-phase) or 22 (32 A, 3-phase), ref: https://www.evify.se/produkter/laddboxar/
+public_charger_power = 200.0  # kW, typical max power of public chargers
+cost_public_charge   = 560.0  # €/MWh, average public charging price in Sweden, ref: https://alternative-fuels-observatory.ec.europa.eu/markets-and-policy/market-and-consumer-insights/electric-vehicle-recharging-prices
+eta_charge           = 0.95   # –, charging efficiency; logged charging is divided by it (energy drawn from the grid)

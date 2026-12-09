@@ -33,7 +33,7 @@ function load_configs(files...)
 
     nt(d) = NamedTuple(Symbol(k) => v for (k, v) in d)
     cfg = NamedTuple(Symbol(t) => nt(v) for (t, v) in merged)
-    (; run, data, solver, tariff) = cfg
+    (; run, data, solver, tariff, ev) = cfg
 
     # Value checks (all reported at once)
     check(ok, msg) = ok || push!(errs, msg)
@@ -45,6 +45,11 @@ function load_configs(files...)
     check(tariff.power_value >= 0, "[tariff] power_value must be >= 0 €/kW/month, got $(tariff.power_value)")
     check(tariff.vat >= 1.0, "[tariff] vat must be >= 1.0, got $(tariff.vat)")
     check(tariff.year in 2021:2027, "[tariff] year must be between 2021 and 2027, got $(tariff.year)")
+    check(ev.n in 0:2, "[ev] n must be 0, 1 or 2, got $(ev.n)")
+    check(0 < ev.eta_charge <= 1, "[ev] eta_charge must be in (0, 1], got $(ev.eta_charge)")
+    check(ev.charger_power > 0, "[ev] charger_power must be > 0, got $(ev.charger_power)")
+    check(ev.public_charger_power >= 0, "[ev] public_charger_power must be >= 0, got $(ev.public_charger_power)")
+    check(ev.cost_public_charge >= 0, "[ev] cost_public_charge must be >= 0, got $(ev.cost_public_charge)")
 
     # Warnings for unusual but allowed configurations
     # Allowed (power_value has no effect with power = none)
@@ -67,16 +72,19 @@ config_dict(x::NamedTuple) = Dict(String(k) => config_dict(v) for (k, v) in pair
 config_dict(x::Symbol)     = String(x)
 config_dict(x)             = x
 
+# --- Main functions ---
 # Parameters of one house; every time series is indexed by step t in TIME
-function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs, tariffs=nothing)
+function makeparameters(load_profile, fuse_size, area::Symbol, cfg;
+                        inputs, tariffs=nothing, evdata=nothing, ev_ids = Symbol[], ev_shifts = Dict{Symbol, Int}())
     (; first_step, last_step) = cfg.run
     (; kwh_charges, vat, power, power_value) = cfg.tariff               # vat: factor (1.0 = off), power_value: €/kW/month
     (; price, profiles) = inputs
 
     TIME    = first_step:last_step
-    DAYTIME = [t for t in TIME if (t - 1) % 96 in 28:79]                # 07:00-19:45 of each day
+    DAYTIME = [t for t in TIME if (t - 1) % STEPS_PER_DAY in 28:79]                # 07:00-19:45 of each day
 
     elprice      = AxisArray(getproperty(price, area)[TIME], TIME)      # €/MWh, spot price excl. VAT
+
     kwh_charges && tariffs === nothing && error("kwh_charges = true needs the tariff table: pass tariffs = read_tariffs(cfg.tariff.year).")
     # Price of a bought kWh as the household pays it: VAT on spot + per-kWh grid charges (house rates of the area)
     transfer, energy_tax = kwh_charges ? (tariffs[(area, :house, :transfer)], tariffs[(area, :house, :energy_tax)]) : (0.0, 0.0)  # €/MWh excl. VAT
@@ -91,9 +99,12 @@ function makeparameters(load_profile, fuse_size, area::Symbol, cfg; inputs, tari
     TIMESLICES   = power == :none    ? Int[]   :                        # steps that set the monthly peak
                    power == :daytime ? DAYTIME : TIME
 
-    core = (; TIME, TIMESLICES, loadHH, buy_price, maxpower, overload_tol, power_tariff)
+    core = (; TIME, TIMESLICES, loadHH, buy_price, maxpower, overload_tol, power_tariff,
+            use_EV = !isempty(ev_ids))
 
-    return core
+    ev_params = core.use_EV ? makeparameters_EV(core, evdata, cfg.ev, ev_ids; ev_shifts) : NamedTuple()
+
+    return (; core..., ev_params...)
 end
 
 # Define decision variables for buying electricity from the grid and peak demand
@@ -103,10 +114,13 @@ function makevariables(model, params)
     @variables model begin
         TotCost                                                         # €
         0 <= Buy[t in TIME]  <= maxpower / 4 * (1 + overload_tol)       # kWh/15-min, fuse limit
-        0 <= Peak[m in MONTHS]                                           # kW
+        0 <= Peak[m in MONTHS]                                          # kW
     end
 
-    return (; TotCost, Buy, Peak)
+    core_vars = (; TotCost, Buy, Peak)
+    ev_vars = params.use_EV ? makevariables_EV(model, params) : NamedTuple()
+
+    return (; core_vars..., ev_vars...)
 end
 
 # Define main constraints: household energy balance, monthly peak for power tariff, and total cost
@@ -114,19 +128,31 @@ function makeconstraints(model, vars, params)
     (; TIME, TIMESLICES, loadHH, buy_price, power_tariff) = params
     (; TotCost, Buy, Peak) = vars
 
+    # Household energy balance; extensions add their terms with add_to_expression!
+    @expression(model, Demand[t in TIME], AffExpr(loadHH[t]))                       # kWh/15-min
+    @expression(model, Supply[t in TIME], 1.0 * Buy[t])                             # kWh/15-min
+    params.use_EV && add_EV_balance_terms!(Demand, Supply, vars, params)
+
     @constraints model begin
         BalanceHH[t in TIME],
-            Buy[t] == loadHH[t]                                                     # kWh/15-min
+            Supply[t] == Demand[t]                                                  # kWh/15-min
 
         PeakPower[m in MONTHS, t in intersect(MONTH_TIMESTEPS[m], TIMESLICES)],
             Peak[m] >= Buy[t] * 4                                                   # kW
-        
-        Totalcosts,
-            TotCost == sum(Buy[t] * buy_price[t] for t in TIME) * kWh_to_MWh +
-                       sum(Peak[m] * power_tariff for m in MONTHS)                   # €
     end
 
-    return (; BalanceHH, PeakPower, Totalcosts)
+    ev_constraints = params.use_EV   ? makeconstraints_EV!(model, vars, params) : NamedTuple()
+
+    # Sums written inside @expression: built in place (a plain sum outside a macro copies the growing expression at every term)
+    cost_terms = AffExpr[
+        @expression(model, sum(Buy[t] * buy_price[t] for t in TIME) * kWh_to_MWh),    # €, buy_price in €/MWh incl. VAT
+        @expression(model, sum(Peak[m] * power_tariff for m in MONTHS)),              # €, power_tariff in €/kW/month
+    ]
+    params.use_EV && add_EV_cost_terms!(cost_terms, model, vars, params)
+
+    @constraint(model, Totalcosts, TotCost == sum(cost_terms))
+
+    return (; BalanceHH, PeakPower, Totalcosts, ev_constraints...)
 end
 
 # Gurobi environment: created at the first Gurobi solve of a session, not at precompile time

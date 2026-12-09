@@ -13,6 +13,10 @@ include("main_model.jl")
 include("house_selection.jl")
 include("main_run.jl")
 
+# Extensions: input data + model terms
+include("ev_inputdata.jl")
+include("ev_extension.jl")
+
 nothing
 
 end # module

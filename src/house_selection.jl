@@ -66,3 +66,9 @@ read_final_selection(seed) = isfile(final_selection_file(seed)) ? read_selection
 
 # Candidate houses (before the final selection)
 read_candidates(seed) = read_selection(selection_file(seed))
+
+# EV ids and week shifts of a selection row for n_ev EVs (0, 1 or 2; 1 = first EV only)
+ev_spec(row, n_ev) = Tuple{Symbol, Int}[(Symbol(row[Symbol("ev_$k")]), row[Symbol("shift_$k")]) for k in 1:n_ev]
+
+# Name of an EV in output files: id, plus the week shift if it is not zero (e.g. abc123w-1)
+ev_name(ev, shift) = shift == 0 ? String(ev) : "$(ev)w$(shift > 0 ? "+" : "")$(shift)"

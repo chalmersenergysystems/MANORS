@@ -39,6 +39,10 @@ const MONTH_TIMESTEPS = Dict(
     :December  => 32065:35040
 )
 
+# Number of 15-min timesteps in day and in a week
+const STEPS_PER_DAY = 24 * 4
+const WEEK_STEPS = 7 * STEPS_PER_DAY
+
 # --- General data preparation functions ----
 # Clean up dataframes
 function df_cleanup!(df)
@@ -102,23 +106,17 @@ end
 # --- Main functions ---
 # Read input data: electricity prices (NordPool, on the synthetic 2023 calendar), load profiles, facility metadata
 function read_input_data(year::Int)
-    # Define path
-    input_path = INPUT_PATH
-
     # Read electricity price data from NordPool
     println("Running with electricity price data from NordPool for $year")
-    elprice_df = CSV.read(joinpath(input_path, "supersecret_elprice$year.csv"), DataFrame, delim=";")
+    elprice_df = CSV.read(joinpath(INPUT_PATH, "supersecret_elprice$year.csv"), DataFrame, delim=";")
     rename!(elprice_df, Symbol("SE1 Price (EUR)") => :SE1,
                         Symbol("SE2 Price (EUR)") => :SE2,
                         Symbol("SE3 Price (EUR)") => :SE3,
                         Symbol("SE4 Price (EUR)") => :SE4)
     price = elprice_synthetic_year(elprice_df, year)
 
-    # Read facility metadata
-    facility_df = CSV.read(joinpath(input_path, "facility.csv"), DataFrame)
-
     # Read consumption profiles from CSV files
-    loadHH_df = CSV.read(joinpath(input_path, HOUSES_FILE), DataFrame)
+    loadHH_df = CSV.read(joinpath(INPUT_PATH, HOUSES_FILE), DataFrame)
     # Clean up dataframes
     loadHH_df = df_cleanup!(loadHH_df)
     # Convert to AxisArrays
@@ -127,7 +125,7 @@ function read_input_data(year::Int)
     # Collect data for return
     profiles = (; loadHH)
 
-    return (; price, profiles, facility_df)
+    return (; price, profiles)
 end
 
 # Tariff table of `year` as Dict((area, dwelling, component) => €/MWh excl. VAT), e.g. (:SE3, :house, :transfer)

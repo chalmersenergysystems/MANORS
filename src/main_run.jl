@@ -3,16 +3,22 @@
 const LEGACY_POWER_VALUE = 7.4                    # €/kW/month, power tariff of the legacy runs (no _PT suffix)
 const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2) # output Tariff<k>
 
+# Folder suffix per number of EVs (no suffix = no EV, as the article folders)
+const EV_SUFFIX = Dict(0 => "", 1 => "_1EV", 2 => "_2EV")
+
 # Folder name for one area: Seed<seed>_<area>_Tariff<k>, plus _PT<power_value> if it isn't 7.4
 function output_folder_name(cfg, area::Symbol)
     (; tariff) = cfg
-    name = "Seed$(cfg.run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])"
+    name = "Seed$(cfg.run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])" * EV_SUFFIX[cfg.ev.n]
     tariff.power_value != LEGACY_POWER_VALUE && (name *= "_PT$(tariff.power_value)")
     return name
 end
 
-# File name for one house, legacy pattern MANORS_<area>_<profile>_Tariff<k>.csv
-output_file_name(cfg, area, load_profile) = "MANORS_$(area)_$(load_profile)_Tariff$(TARIFF_INDEX[cfg.tariff.power]).csv"
+# File name: MANORS_<area>_<profile>[_EV_<ids>]_Tariff<k>.csv; ev_spec = [(ev_id, week_shift), ...], empty = no EV
+function output_file_name(cfg, area::Symbol, load_profile, ev_spec)
+    ev_part = isempty(ev_spec) ? "" : "_EV_" * join([ev_name(e, s) for (e, s) in ev_spec], "_")
+    return "MANORS_$(area)_$(load_profile)$(ev_part)_Tariff$(TARIFF_INDEX[cfg.tariff.power]).csv"
+end
 
 # --- Output folder ---
 # Create the output folder and save the merged config; stop if it holds results of other settings
@@ -63,6 +69,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     println("Reading input data...")
     inputs = read_input_data(cfg.data.price_year)
     tariffs = cfg.tariff.kwh_charges ? read_tariffs(cfg.tariff.year) : nothing      # €/MWh excl. VAT per area × dwelling
+    evdata = cfg.ev.n > 0 ? read_EV_data() : nothing
 
     areas = cfg.data.area == :all ? [:SE1, :SE2, :SE3, :SE4] : [cfg.data.area]
     all_results = Dict{Tuple, Any}()
@@ -73,12 +80,16 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
 
         for (i, row) in enumerate(eachrow(houses_df))
             load_profile = Symbol(row.profile)
-            fuse_size    = row.fuse
-            key          = (area, load_profile)
-            println("\nRun $i/$(nrow(houses_df)) | area=$area | load=$load_profile | fuse=$(fuse_size)A")
+            fuse_size = row.fuse
+            key       = (area, load_profile)
+            spec      = ev_spec(row, cfg.ev.n)
+            ev_ids    = first.(spec)
+            ev_shifts = Dict(spec)
+            println("\nRun $i/$(nrow(houses_df)) | area=$area | load=$load_profile | fuse=$(fuse_size)A | EV=$(isempty(spec) ? "none" : join([ev_name(e, s) for (e, s) in spec], ", "))")
 
             t_build = @elapsed begin
-                model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg; inputs, tariffs)
+                model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg;
+                                                   inputs, tariffs, evdata, ev_ids, ev_shifts)
             end
             t_solve = @elapsed optimize!(model)
             verbose && println("Build $(round(t_build, digits=2)) s, solve $(round(t_solve, digits=2)) s")
@@ -96,25 +107,48 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
                     @warn "No IIS: $(sprint(showerror, err))"
                 end
                 if selection === nothing
-                    @warn "Model not optimal ($status) for load=$load_profile, a house of the final selection: " *
+                    @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", ")), a house of the final selection: " *
                           "this run will NOT have the same houses as the others (REGAL needs matching sets)."
                 else
-                    @warn "Model not optimal ($status) for load=$load_profile."
+                    @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", "))."
                 end
                 all_results[key] = (; status, total_cost = missing, peak = missing, results = missing)
                 continue
             end
 
-            # Results (kWh/15-min); baseline = load and optimized = buy until extensions add terms
+            # Results (kWh/15-min)
             (; TIME, loadHH) = params
             (; Buy, Peak, TotCost) = vars
             total_cost = round(value(TotCost), digits=2)
-            load = [round(loadHH[t], digits=2) for t in TIME]
-            buy  = [round(value(Buy[t]), digits=2) for t in TIME]
-            results_df = DataFrame(time = collect(TIME), load = load, buy = buy, baseline = load, optimized = buy)
+            buy        = [round(value(Buy[t]), digits=2) for t in TIME]
+
+            # Logged EV charging (grid side) for the baseline; 0 without EVs (kWh/15-min)
+            loggedEV(t) = params.use_EV ? sum(params.logged_chargeEV[ev][t] for ev in params.EV) : 0.0
+            
+            results_df = DataFrame(
+                time      = collect(TIME),
+                load      = [round(loadHH[t], digits=2) for t in TIME],
+                buy       = buy,
+                baseline  = [round(loadHH[t] + loggedEV(t), digits=2) for t in TIME],
+                optimized = buy,
+            )
+
+            # Per-EV output columns: unsuffixed for 1 EV, _1/_2 for 2 EVs
+            if params.use_EV
+                (; EV, driving_demandEV, logged_chargeEV, eta_chargeEV) = params
+                (; ChargeEV, PublicChargeEV, SocEV) = vars
+                for (i_ev, ev) in enumerate(EV)
+                    col = length(EV) == 1 ? "" : "_$i_ev"
+                    results_df[!, "demand_ev$col"]        = [round(driving_demandEV[ev][t],                     digits=2) for t in TIME]
+                    results_df[!, "logged_ev$col"]        = [round(logged_chargeEV[ev][t],                      digits=2) for t in TIME]
+                    results_df[!, "charge_ev$col"]        = [round(value(ChargeEV[t, ev]) * eta_chargeEV,       digits=2) for t in TIME]
+                    results_df[!, "public_charge_ev$col"] = [round(value(PublicChargeEV[t, ev]) * eta_chargeEV, digits=2) for t in TIME]
+                    results_df[!, "soc_ev$col"]           = [round(value(SocEV[t, ev]),                         digits=2) for t in TIME]
+                end
+            end
 
             if save
-                output_file = joinpath(output_folder, output_file_name(cfg, area, load_profile))
+                output_file = joinpath(output_folder, output_file_name(cfg, area, load_profile, spec))
                 CSV.write(output_file, results_df)
                 println("Total cost = $total_cost  →  $(output_file)")
             else
