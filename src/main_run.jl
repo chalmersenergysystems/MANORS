@@ -1,6 +1,7 @@
 # --- Output naming ---
 # Tariff value and index for output file names
 const LEGACY_POWER_VALUE = 7.4                    # €/kW/month, power tariff of the legacy runs (no _PT suffix)
+const LEGACY_PRICE_YEAR  = 2024                   # price year of the legacy runs (no _P suffix)
 const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2) # output Tariff<k>
 
 # Folder suffix per number of EVs (no suffix = no EV, as the article folders)
@@ -8,9 +9,10 @@ const EV_SUFFIX = Dict(0 => "", 1 => "_1EV", 2 => "_2EV")
 
 # Folder name for one area: Seed<seed>_<area>_Tariff<k>, plus _PT<power_value> if it isn't 7.4
 function output_folder_name(cfg, area::Symbol)
-    (; tariff) = cfg
-    name = "Seed$(cfg.run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])" * EV_SUFFIX[cfg.ev.n]
+    (; run, data, tariff, ev) = cfg
+    name = "Seed$(run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])" * EV_SUFFIX[ev.n]
     tariff.power_value != LEGACY_POWER_VALUE && (name *= "_PT$(tariff.power_value)")
+    data.price_year    != LEGACY_PRICE_YEAR  && (name *= "_P$(data.price_year)")
     return name
 end
 
@@ -60,15 +62,15 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
         isfile(selection) || error("Selection file $selection not found.")
         houses_df = read_selection(selection)
         println("Using the house selection $selection: $(nrow(houses_df)) houses.")
-    elseif isfile(final_selection_file(seed))
-        houses_df = read_final_selection(seed)
-        println("Using the final house selection: $(nrow(houses_df)) houses ($(final_selection_file(seed))).")
+    elseif isfile(final_selection_file(cfg))
+        houses_df = read_final_selection(cfg)
+        println("Using the final house selection: $(nrow(houses_df)) houses ($(final_selection_file(cfg))).")
     else
-        isfile(selection_file(seed)) || error("No house selection: run make_house_selection(n_houses = ..., seed = $seed) first.")
+        isfile(selection_file(cfg)) || error("No house selection in $(selection_dir(cfg)): run make_house_selection(<config files>; n_houses = ...) for seed $seed first.")
         cfg.ev.n == 2 || error("No final selection yet: run 2 EVs first (it fixes the houses for all runs).")
         (cfg.run.first_step, cfg.run.last_step) == (1, 35040) ||
             error("No final selection yet: the run that fixes it must cover the full year.")
-        houses_df = read_candidates(seed)
+        houses_df = read_candidates(cfg)
         n_target  = houses_df.n_houses[1]           # houses to keep
         fixing    = true
         println("Fixing the house selection: first $n_target of $(nrow(houses_df)) candidates that solve with 2 EVs.")
@@ -76,9 +78,9 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
 
     # Input data, read once for all houses
     println("Reading input data...")
-    inputs = read_input_data(cfg.data.price_year)
-    tariffs = cfg.tariff.kwh_charges ? read_tariffs(cfg.tariff.year) : nothing      # €/MWh excl. VAT per area × dwelling
-    evdata = cfg.ev.n > 0 ? read_EV_data() : nothing
+    inputs = read_input_data(cfg)
+    tariffs = cfg.tariff.kwh_charges ? read_tariffs(cfg) : nothing      # €/MWh excl. VAT per area × dwelling
+    evdata = cfg.ev.n > 0 ? read_EV_data(cfg) : nothing
 
     areas = cfg.data.area == :all ? [:SE1, :SE2, :SE3, :SE4] : [cfg.data.area]
     all_results = Dict{Tuple, Any}()
@@ -175,12 +177,12 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
         if fixing
             # The houses that solved become the final selection, also for the next areas of this run
             length(solved) < n_target && @warn "Only $(length(solved)) of $(nrow(houses_df)) candidates solved, fewer than $n_target: " *
-                                               "delete $(final_selection_file(seed)) and add candidates to rerun."
+                                               "delete $(final_selection_file(cfg)) and add candidates to rerun."
             final = houses_df[solved, :]
             final.order = 1:nrow(final)
 
-            CSV.write(final_selection_file(seed), final)
-            println("\nSaved the final house selection ($(nrow(final)) houses): $(final_selection_file(seed))")
+            CSV.write(final_selection_file(cfg), final)
+            println("\nSaved the final house selection ($(nrow(final)) houses): $(final_selection_file(cfg))")
 
             houses_df, fixing = final, false
         end

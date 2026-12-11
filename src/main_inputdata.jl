@@ -1,20 +1,23 @@
 # --- Project paths ---
-# Input/ and Output/ folders live at the repository root (both are git-ignored, see .gitignore).
+# Input/ and Output/ live at the repository root (both git-ignored). The house pool and the tariff tables have fixed
+# paths; all other inputs are in data.input_dir, a subfolder of Input/ ("" = Input/ itself) holding the run's inputs.
 const INPUT_PATH  = normpath(joinpath(@__DIR__, "..", "Input"))
 const OUTPUT_PATH = normpath(joinpath(@__DIR__, "..", "Output"))
 
-# House pool, load profiles (kWh per 15 min, one column per house) and selections (candidates and final, per seed)
+# Ordered pool of candidate houses (make_house_selection, default pipeline only)
 const POOL_FILE = joinpath(INPUT_PATH, "house_pool", "house_pool_v2.csv")
-const HOUSES_FILE = "all_fuse_safe_houses_v2.csv"
-const SELECTION_DIR = joinpath(INPUT_PATH, "house_selection")
 
-# EV data (one column per EV, 15-min steps); all EVs in these files are used
-const EV_FOLDER = joinpath(INPUT_PATH, "ev_data")
-all_ev_ids() = [c for c in String.(propertynames(CSV.File(joinpath(EV_FOLDER, "chargeenergy.csv"); limit=1))) if c ∉ ("id_timestamp", "time")]
-
-# Per-kWh tariff table: €/MWh excl. VAT per area × dwelling × component, built by scripts/build_tariffs.jl
+# Per-kWh tariff tables (shared by all runs): €/MWh excl. VAT per area × dwelling × component, built by scripts/build_tariffs.jl
 const TARIFF_DIR = joinpath(INPUT_PATH, "tariffs")
 tariff_file(year::Int) = joinpath(TARIFF_DIR, "tariffs_$(year).csv")
+
+# Input data paths derived from the config (data.input_dir)
+input_dir(cfg)     = normpath(joinpath(INPUT_PATH, cfg.data.input_dir))                      # prices, house profiles (data.houses_file), facility.csv
+selection_dir(cfg) = joinpath(input_dir(cfg), "house_selection")                             # candidate and final house selections
+ev_dir(cfg)        = joinpath(input_dir(cfg), "ev_data")                                     # EV time series and battery capacities
+
+# EV ids: the columns of chargeenergy.csv (all EVs in the EV files are used)
+all_ev_ids(cfg) = [c for c in String.(propertynames(CSV.File(joinpath(ev_dir(cfg), "chargeenergy.csv"); limit=1))) if c ∉ ("id_timestamp", "time")]
 
 # --- Core model constants ---
 # Conversion factor from fuse size (A) to max power (kW), assuming tri-phase and 400V
@@ -105,19 +108,24 @@ function elprice_synthetic_year(df, priceyear)
 end
 
 # --- Main functions ---
-# Read input data: electricity prices (NordPool, on the synthetic 2023 calendar), load profiles, facility metadata
-function read_input_data(year::Int)
+# Read input data from input_dir(cfg): electricity prices (NordPool, synthetic 2023 calendar or raw rows), load profiles
+function read_input_data(cfg)
+    (; price_year, houses_file, price_calendar) = cfg.data
+    dir = input_dir(cfg)
     # Read electricity price data from NordPool
-    println("Running with electricity price data from NordPool for $year")
-    elprice_df = CSV.read(joinpath(INPUT_PATH, "supersecret_elprice$year.csv"), DataFrame, delim=";")
+    println("Running with electricity price data from NordPool for $price_year ($price_calendar calendar)")
+    elprice_df = CSV.read(joinpath(dir, "supersecret_elprice$price_year.csv"), DataFrame, delim=";")
     rename!(elprice_df, Symbol("SE1 Price (EUR)") => :SE1,
                         Symbol("SE2 Price (EUR)") => :SE2,
                         Symbol("SE3 Price (EUR)") => :SE3,
                         Symbol("SE4 Price (EUR)") => :SE4)
-    price = elprice_synthetic_year(elprice_df, year)
+    areas = (:SE1, :SE2, :SE3, :SE4)
+    price = price_calendar == "raw" ?
+        NamedTuple{areas}(Tuple(repeat(Float64.(elprice_df[!, a]), inner=4) for a in areas)) :   # €/MWh, hourly rows ×4 (as in tag evtariff-ssrn)
+        elprice_synthetic_year(elprice_df, price_year)                                          # €/MWh, "synth"
 
     # Read consumption profiles from CSV files
-    loadHH_df = CSV.read(joinpath(INPUT_PATH, HOUSES_FILE), DataFrame)
+    loadHH_df = CSV.read(joinpath(dir, houses_file), DataFrame)
     # Clean up dataframes
     loadHH_df = df_cleanup!(loadHH_df)
     # Convert to AxisArrays
@@ -129,10 +137,10 @@ function read_input_data(year::Int)
     return (; price, profiles)
 end
 
-# Tariff table of `year` as Dict((area, dwelling, component) => €/MWh excl. VAT), e.g. (:SE3, :house, :transfer)
-function read_tariffs(year::Int)
-    file = tariff_file(year)
-    isfile(file) || error("No tariff table $file: run scripts/build_tariffs.jl for $year first.")
+# Tariff table of [tariff] tariff_year as Dict((area, dwelling, component) => €/MWh excl. VAT), e.g. (:SE3, :house, :transfer)
+function read_tariffs(cfg)
+    file = tariff_file(cfg.tariff.tariff_year)
+    isfile(file) || error("No tariff table $file: run scripts/build_tariffs.jl for $(cfg.tariff.tariff_year) first.")
     df = CSV.read(file, DataFrame)
     return Dict((Symbol(r.elomrade), Symbol(r.dwelling), Symbol(r.component)) => Float64(r.value_eur_mwh_excl_vat) for r in eachrow(df))
 end

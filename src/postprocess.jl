@@ -20,7 +20,7 @@ function collect_results(config_files...; selection = nothing, root = OUTPUT_PAT
     cfg = load_configs(config_files...)
     unknown = setdiff(metrics, first.(METRICS))
     isempty(unknown) || error("Unknown metrics $(join(unknown, ", ")); choose from $(join(first.(METRICS), ", ")).")
-    houses_df = selection === nothing ? read_final_selection(cfg.run.random_seed) : read_selection(selection)
+    houses_df = selection === nothing ? read_final_selection(cfg) : read_selection(selection)
 
     for area in areas_of(cfg)
         run_folder = joinpath(root, "Seed$(cfg.run.random_seed)", "AllRuns", output_folder_name(cfg, area))

@@ -56,20 +56,28 @@ Main settings:
 | Key | Meaning |
 |---|---|
 | `[data] price_year`, `area` | NordPool price year (2021–2024) and bidding area (`SE1`…`SE4` or `all`) |
+| `[data] input_dir`, `houses_file` | subfolder of `Input/` with all inputs of the run (`""` = `Input/`) and its house load profile file |
+| `[data] price_calendar` | `synth`: prices mapped to the synthetic 2023 calendar; `raw`: hourly rows of the price file ×4, in file order |
 | `[tariff] power`, `power_value` | power tariff on the monthly peak: `none`, `daytime` (07–20) or `allhours`, in €/kW/month |
-| `[tariff] kwh_charges`, `vat`, `year` | per-kWh transfer fee and energy tax of the area, VAT factor on purchases, tariff year |
+| `[tariff] kwh_charges`, `vat`, `tariff_year` | per-kWh transfer fee and energy tax of the area, VAT factor on purchases, tariff year |
 | `[ev] n` | EVs per household: 0, 1 or 2 |
 
 ## Running
 
 ```julia
 using MANORS
-make_house_selection(n_houses = 1000, seed = 18)        # once per seed: candidate houses, each with 2 EVs
+make_house_selection(n_houses = 1000)                   # once per seed ([run] random_seed, default 18): candidate houses, each with 2 EVs
 runmodel("scenarios/2ev.toml")                          # first run: full year, 2 EVs, fixes the house selection
 # then any run, e.g.:
 runmodel("scenarios/daytime-tariff.toml")               # 1 EV per house (default), daytime power tariff
 runmodel("scenarios/daytime-tariff.toml", "scenarios/2ev.toml")   # 2 EVs, daytime power tariff
 runmodel("test.toml")                                   # January only, for tests
+```
+
+The runs of the article at tag `evtariff-ssrn` (188 houses, 1 EV each) have their own inputs in `Input/evtariff-ssrn/` and the config file `evtariff-ssrn.toml`:
+
+```julia
+runmodel("evtariff-ssrn.toml", "scenarios/daytime-tariff.toml"; root = joinpath(MANORS.OUTPUT_PATH, "evtariff-ssrn"))
 ```
 
 Config files are combined in the order given; each adds its keys to `default.toml`.
@@ -81,16 +89,16 @@ House selection:
 
 ## Input
 
-`Input/` is not distributed with the repository. Place it at the repository root; all paths are resolved from the package location. The package reads:
+`Input/` is not distributed with the repository. Place it at the repository root; all paths are resolved from the package location. The package reads, from `Input/` or from the subfolder set by `[data] input_dir`:
 
 | Path in `Input/` | Content |
 |---|---|
-| `supersecret_elprice<year>.csv` | NordPool hourly spot prices SE1–SE4 (€/MWh), mapped to a synthetic 2023 calendar |
-| `all_fuse_safe_houses_v2.csv` | household load profiles (kWh/15-min, one column per house) |
+| `supersecret_elprice<year>.csv` | NordPool hourly spot prices SE1–SE4 (€/MWh), see `price_calendar` |
+| `all_fuse_safe_houses_v2.csv` (`houses_file`) | household load profiles (kWh/15-min, one column per house) |
 | `facility.csv` | contracted main fuse size per house |
 | `house_pool/house_pool_v2.csv` | ordered pool of candidate houses |
 | `house_selection/` | candidate and final house selections per seed |
-| `ev_data/` | `homeshare.csv`, `tripenergy.csv`, `chargeenergy.csv` (one column per EV, 15-min steps) and `ID_Category_List_EP.csv` (nominal battery capacity) |
+| `ev_data/` | `homeshare.csv`, `tripenergy.csv`, `chargeenergy.csv` (one column per EV, 15-min steps) and `ID_Category_List_EP.csv` (nominal battery capacity); without it, `battery_cap.csv` (`id`, `capacity_kWh`) |
 | `tariffs/tariffs_<year>.csv` | per-kWh transfer fee and energy tax per area (€/MWh excl. VAT), needed with `kwh_charges = true` |
 
 The tariff table is built from the tariff record `Input/tariffs/tariff_record_2026.xlsx`, from the repository project:
@@ -104,9 +112,9 @@ build_tariffs(2026)
 
 Each run writes one CSV per household to
 
-`Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_PT<value>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
+`Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_PT<value>][_P<year>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
 
-with `k` = 0 (no power tariff), 1 (daytime) or 2 (all hours), and `_PT<value>` if `power_value` differs from 7.4 €/kW/month. The folder also holds `config.toml`.
+with `k` = 0 (no power tariff), 1 (daytime) or 2 (all hours), `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`.
 
 | Column | Description |
 |---|---|

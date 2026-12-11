@@ -1,0 +1,10 @@
+# Runs of the evtariff paper (SSRN preprint 6366416, tag evtariff-ssrn): 
+# 188 houses, 1 EV each, inputs in Input/evtariff-ssrn/
+[data]
+input_dir      = "evtariff-ssrn"
+houses_file    = "HH_selected_profiles.csv"
+price_calendar = "raw"                              # price-file rows ×4, as in the paper code
+price_year     = 2024                               # NordPool price year, 2021 … 2024 (original)
+
+[ev]
+n              = 1

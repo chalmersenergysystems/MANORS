@@ -29,6 +29,7 @@ function load_configs(files...)
             end
         end
     end
+    # Stop on unknown keys or wrong types before the value checks, which need a complete config
     isempty(errs) || error("Invalid configuration:\n  " * join(errs, "\n  "))
 
     nt(d) = NamedTuple(Symbol(k) => v for (k, v) in d)
@@ -40,25 +41,28 @@ function load_configs(files...)
     check(1 <= run.first_step <= run.last_step <= 35040, "[run] need 1 <= first_step <= last_step <= 35040, got $(run.first_step), $(run.last_step)")
     check(data.price_year in 2021:2024, "[data] price_year must be between 2021 and 2024, got $(data.price_year)")
     check(data.area in ("SE1", "SE2", "SE3", "SE4", "all"), "[data] area must be SE1, SE2, SE3, SE4 or all, got \"$(data.area)\"")
+    check(data.price_calendar in ("synth", "raw"), "[data] price_calendar must be synth or raw, got \"$(data.price_calendar)\"")
     check(solver.name in ("Gurobi", "HiGHS"), "[solver] name must be Gurobi or HiGHS, got \"$(solver.name)\"")
     check(tariff.power in ("none", "daytime", "allhours"), "[tariff] power must be none, daytime or allhours, got \"$(tariff.power)\"")
     check(tariff.power_value >= 0, "[tariff] power_value must be >= 0 €/kW/month, got $(tariff.power_value)")
     check(tariff.vat >= 1.0, "[tariff] vat must be >= 1.0, got $(tariff.vat)")
-    check(tariff.year in 2021:2027, "[tariff] year must be between 2021 and 2027, got $(tariff.year)")
+    check(tariff.tariff_year in 2021:2027, "[tariff] tariff_year must be between 2021 and 2027, got $(tariff.tariff_year)")
     check(ev.n in 0:2, "[ev] n must be 0, 1 or 2, got $(ev.n)")
     check(0 < ev.eta_charge <= 1, "[ev] eta_charge must be in (0, 1], got $(ev.eta_charge)")
     check(ev.charger_power > 0, "[ev] charger_power must be > 0, got $(ev.charger_power)")
     check(ev.public_charger_power >= 0, "[ev] public_charger_power must be >= 0, got $(ev.public_charger_power)")
     check(ev.cost_public_charge >= 0, "[ev] cost_public_charge must be >= 0, got $(ev.cost_public_charge)")
-
+    # Stop on any failed value check, listing them all
+    isempty(errs) || error("Invalid configuration:\n  " * join(errs, "\n  "))
+    
     # Warnings for unusual but allowed configurations
     # Allowed (power_value has no effect with power = none)
     tariff.power == "none" && tariff.power_value != 7.4 &&
         @warn "[tariff] power_value = $(tariff.power_value) has no effect with power = none (results equal the plain Tariff0 run)."
     # Allowed (spot prices and tariff record cover different years), but easy to miss
-    tariff.kwh_charges && tariff.year != data.price_year &&
-        @warn "[tariff] year = $(tariff.year) differs from [data] price_year = $(data.price_year): " *
-              "$(data.price_year) spot prices with $(tariff.year) energy tax and exchange rate."
+    tariff.kwh_charges && tariff.tariff_year != data.price_year &&
+        @warn "[tariff] tariff_year = $(tariff.tariff_year) differs from [data] price_year = $(data.price_year): " *
+              "$(data.price_year) spot prices with $(tariff.tariff_year) energy tax and exchange rate."
 
     return (; cfg..., 
             solver = (; solver..., name = Symbol(solver.name)),
@@ -85,7 +89,7 @@ function makeparameters(load_profile, fuse_size, area::Symbol, cfg;
 
     elprice      = AxisArray(getproperty(price, area)[TIME], TIME)      # €/MWh, spot price excl. VAT
 
-    kwh_charges && tariffs === nothing && error("kwh_charges = true needs the tariff table: pass tariffs = read_tariffs(cfg.tariff.year).")
+    kwh_charges && tariffs === nothing && error("kwh_charges = true needs the tariff table: pass tariffs = read_tariffs(cfg).")
     # Price of a bought kWh as the household pays it: VAT on spot + per-kWh grid charges (house rates of the area)
     transfer, energy_tax = kwh_charges ? (tariffs[(area, :house, :transfer)], tariffs[(area, :house, :energy_tax)]) : (0.0, 0.0)  # €/MWh excl. VAT
     buy_price    = AxisArray([vat * (elprice[t] + transfer + energy_tax) for t in TIME], TIME)    # €/MWh incl. VAT
