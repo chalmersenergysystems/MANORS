@@ -1,0 +1,3 @@
+# Scenario: collective power tariff (output Tariff3): all houses of an area in one model, power tariff on the peak of their summed purchase, all hours. Overrides configs/default.toml.
+[tariff]
+power = "collective"

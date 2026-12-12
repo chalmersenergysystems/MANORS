@@ -18,7 +18,7 @@ area           = "all"          # "SE1" | "SE2" | "SE3" | "SE4" | "all"
 name = "Gurobi"                 # "Gurobi" | "HiGHS" (attributes in set_solver)
 
 [tariff]
-power       = "none"            # power tariff: "none" | "daytime" (07–20) | "allhours" → output Tariff0 / Tariff1 / Tariff2
+power       = "none"            # power tariff: "none" | "daytime" (07–20) | "allhours" | "collective" (peak of the summed purchase of all houses of an area, all hours) → output Tariff0 / Tariff1 / Tariff2 / Tariff3
 power_value = 7.4               # €/kW/month on the monthly peak
 kwh_charges = false             # per-kWh grid charges on Buy: transfer fee + energy tax per bidding area (€/MWh excl. VAT, from Input/tariffs/tariffs_<year>.csv, made by src/scripts/build_tariffs.jl); intended runs: true
 vat         = 1.0               # VAT factor on everything bought (spot + transfer + energy tax), 1.0 = off; intended runs: 1.25. Never applied to sales

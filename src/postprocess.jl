@@ -89,7 +89,7 @@ function compare_tariffs(config_files...; root = OUTPUT_PATH)
     cfg = load_configs(config_files...)
     out = DataFrame(month = MONTHS)
     
-    for (label, power) in (("No Tariff", :none), ("Daytime Tariff", :daytime), ("All Hours Tariff", :allhours))
+    for (label, power) in (("No Tariff", :none), ("Daytime Tariff", :daytime), ("All Hours Tariff", :allhours), ("Collective Tariff", :collective))
         c = (; cfg..., tariff = (; cfg.tariff..., power))
         file = joinpath(summary_folder(c; root), "peaks_$(replace(output_folder_name(c, :all), "_all" => "")).csv")
         isfile(file) || continue

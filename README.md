@@ -8,6 +8,8 @@ MANORS minimizes the electricity cost of each household over the chosen horizon,
 
 The model has a shared structure (`makeparameters`, `makevariables`, `makeconstraints`, `makemodel`, `runmodel`). The house core is always on: household load, grid purchase, main fuse limit, energy balance, electricity cost and a monthly power tariff. Extensions add their own parameters, variables, constraints, energy-balance terms and cost terms on top of the core. The current extension is EV charging (1 or 2 EVs per household, home and public charging).
 
+With the collective power tariff, all houses of an area are built into one model (`makemodel_collective`). Each house keeps its own constraints and costs but has no peak of its own; the power tariff applies to the monthly peak of the houses' summed purchase (the coincident peak).
+
 The scripts used for the arXiv preprint are kept in [`src/Articles`](src/Articles), with their own [README](src/Articles/README.md).
 
 ## Repository structure
@@ -45,7 +47,7 @@ From the repository root:
 Runs are configured with TOML files in `src/configs/`:
 
 * `default.toml` lists every key with its default value and unit, in the tables `[run]`, `[data]`, `[solver]`, `[tariff]` and `[ev]`.
-* Override files hold only the keys that change, e.g. `test.toml` (January only), `scenarios/{no,daytime,allhours}-tariff.toml` (power tariff) and `scenarios/2ev.toml` (2 EVs per house).
+* Override files hold only the keys that change, e.g. `test.toml` (January only), `scenarios/{no,daytime,allhours,collective}-tariff.toml` (power tariff) and `scenarios/2ev.toml` (2 EVs per house).
 * `runmodel` merges the files in order (later files win) and rejects unknown keys and wrong types.
 * The merged configuration is saved as `config.toml` in every output folder. A run stops if its output folder holds results of a different configuration.
 
@@ -58,7 +60,7 @@ Main settings:
 | `[data] price_year`, `area` | NordPool price year (2021–2024) and bidding area (`SE1`…`SE4` or `all`) |
 | `[data] input_dir`, `houses_file` | subfolder of `Input/` with all inputs of the run (`""` = `Input/`) and its house load profile file |
 | `[data] price_calendar` | `synth`: prices mapped to the synthetic 2023 calendar; `raw`: hourly rows of the price file ×4, in file order |
-| `[tariff] power`, `power_value` | power tariff on the monthly peak: `none`, `daytime` (07–20) or `allhours`, in €/kW/month |
+| `[tariff] power`, `power_value` | power tariff on the monthly peak: `none`, `daytime` (07–20), `allhours` or `collective` (peak of the summed purchase of all houses of an area, all hours), in €/kW/month |
 | `[tariff] kwh_charges`, `vat`, `tariff_year` | per-kWh transfer fee and energy tax of the area, VAT factor on purchases, tariff year |
 | `[ev] n` | EVs per household: 0, 1 or 2 |
 
@@ -71,6 +73,7 @@ runmodel("scenarios/2ev.toml")                          # first run: full year, 
 # then any run, e.g.:
 runmodel("scenarios/daytime-tariff.toml")               # 1 EV per house (default), daytime power tariff
 runmodel("scenarios/daytime-tariff.toml", "scenarios/2ev.toml")   # 2 EVs, daytime power tariff
+runmodel("scenarios/collective-tariff.toml")            # collective power tariff: one model per area (needs the final selection)
 runmodel("test.toml")                                   # January only, for tests
 ```
 
@@ -114,7 +117,7 @@ Each run writes one CSV per household to
 
 `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_PT<value>][_P<year>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
 
-with `k` = 0 (no power tariff), 1 (daytime) or 2 (all hours), `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`.
+with `k` = 0 (no power tariff), 1 (daytime), 2 (all hours) or 3 (collective), `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`.
 
 | Column | Description |
 |---|---|

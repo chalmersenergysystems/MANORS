@@ -1,6 +1,6 @@
 module MANORS
 
-export makeparameters, makevariables, makeconstraints, makemodel
+export makeparameters, makevariables, makeconstraints, makemodel, makemodel_collective
 export make_house_selection, runmodel
 export collect_results, find_peaks, compare_tariffs, average_over_areas 
 

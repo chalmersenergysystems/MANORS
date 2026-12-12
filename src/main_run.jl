@@ -2,7 +2,7 @@
 # Tariff value and index for output file names
 const LEGACY_POWER_VALUE = 7.4                    # €/kW/month, power tariff of the legacy runs (no _PT suffix)
 const LEGACY_PRICE_YEAR  = 2024                   # price year of the legacy runs (no _P suffix)
-const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2) # output Tariff<k>
+const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2, :collective => 3) # output Tariff<k>
 
 # Folder suffix per number of EVs (no suffix = no EV, as the article folders)
 const EV_SUFFIX = Dict(0 => "", 1 => "_1EV", 2 => "_2EV")
@@ -47,10 +47,58 @@ function prepare_output_folder(cfg, area::Symbol; root = OUTPUT_PATH)
     return folder
 end
 
+# --- Results ---
+# Result table of one solved house (kWh/15-min; soc in kWh)
+function makeresults(params, vars)
+    (; TIME, loadHH) = params
+    buy = [round(value(vars.Buy[t]), digits=2) for t in TIME]
+
+    # Logged EV charging (grid side) for the baseline; 0 without EVs (kWh/15-min)
+    loggedEV(t) = params.use_EV ? sum(params.logged_chargeEV[ev][t] for ev in params.EV) : 0.0
+
+    results_df = DataFrame(
+        time      = collect(TIME),
+        load      = [round(loadHH[t], digits=2) for t in TIME],
+        buy       = buy,
+        baseline  = [round(loadHH[t] + loggedEV(t), digits=2) for t in TIME],
+        optimized = buy,
+    )
+
+    # Per-EV output columns: unsuffixed for 1 EV, _1/_2 for 2 EVs
+    if params.use_EV
+        (; EV, driving_demandEV, logged_chargeEV, eta_chargeEV) = params
+        (; ChargeEV, PublicChargeEV, SocEV) = vars
+        for (i_ev, ev) in enumerate(EV)
+            col = length(EV) == 1 ? "" : "_$i_ev"
+            results_df[!, "demand_ev$col"]        = [round(driving_demandEV[ev][t],                     digits=2) for t in TIME]
+            results_df[!, "logged_ev$col"]        = [round(logged_chargeEV[ev][t],                      digits=2) for t in TIME]
+            results_df[!, "charge_ev$col"]        = [round(value(ChargeEV[t, ev]) * eta_chargeEV,       digits=2) for t in TIME]
+            results_df[!, "public_charge_ev$col"] = [round(value(PublicChargeEV[t, ev]) * eta_chargeEV, digits=2) for t in TIME]
+            results_df[!, "soc_ev$col"]           = [round(value(SocEV[t, ev]),                         digits=2) for t in TIME]
+        end
+    end
+    return results_df
+end
+
+# Print the IIS of a model that is not optimal, if the solver gives one
+function print_conflict(model)
+    try
+        compute_conflict!(model)
+        if get_attribute(model, MOI.ConflictStatus()) == MOI.CONFLICT_FOUND
+            iis_model, _ = copy_conflict(model)
+            print(iis_model)
+        end
+    catch err
+        @warn "No IIS: $(sprint(showerror, err))"
+    end
+end
+
 # --- Run ---
 # Run each house of the selection in each area (selection: `selection`, else the final one in Input/house_selection/;
 # without it, a full-year 2-EV run fixes it and saves it to Input/house_selection/).
-# Returns Dict((area, profile) => (; status, total_cost, peak, results))
+# power = collective: all houses of an area in one model (makemodel_collective).
+# Returns Dict((area, profile) => (; status, total_cost, peak, results)); collective: total_cost of a house without
+# the peak cost, peak = missing, plus (area, :collective) => (; status, total_cost = objective, peak = PeakGroup, results = missing)
 function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     cfg = load_configs(config_files...)
     (; save, verbose) = cfg.run
@@ -68,6 +116,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     else
         isfile(selection_file(cfg)) || error("No house selection in $(selection_dir(cfg)): run make_house_selection(<config files>; n_houses = ...) for seed $seed first.")
         cfg.ev.n == 2 || error("No final selection yet: run 2 EVs first (it fixes the houses for all runs).")
+        cfg.tariff.power == :collective && error("No final selection yet: the run that fixes it solves each house alone, so it cannot use power = collective.")
         (cfg.run.first_step, cfg.run.last_step) == (1, 35040) ||
             error("No final selection yet: the run that fixes it must cover the full year.")
         houses_df = read_candidates(cfg)
@@ -88,6 +137,40 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     for area in areas
         println("\n=============== Running model for area: $area with tariff: $(cfg.tariff.power) ===============")
         output_folder = save ? prepare_output_folder(cfg, area; root) : nothing
+
+        # Collective tariff: one model for all houses of the area
+        if cfg.tariff.power == :collective
+            specs  = [ev_spec(row, cfg.ev.n) for row in eachrow(houses_df)]
+            houses = [(; load_profile = Symbol(row.profile), fuse_size = row.fuse, ev_ids = first.(spec), ev_shifts = Dict(spec))
+                      for (row, spec) in zip(eachrow(houses_df), specs)]
+            println("\nCollective model | area=$area | $(length(houses)) houses")
+
+            t_build = @elapsed begin
+                model, members, group = makemodel_collective(houses, area, cfg; inputs, tariffs, evdata)
+            end
+            t_solve = @elapsed optimize!(model)
+            verbose && println("Build $(round(t_build, digits=2)) s, solve $(round(t_solve, digits=2)) s")
+
+            status = termination_status(model)
+            if status != MOI.OPTIMAL
+                print_conflict(model)
+                @warn "Collective model not optimal ($status) in $area: no results for its $(length(houses)) houses."
+                all_results[(area, :collective)] = (; status, total_cost = missing, peak = missing, results = missing)
+                continue
+            end
+
+            for (h, spec) in zip(members, specs)
+                results_df = makeresults(h.params, h.vars)
+                save && CSV.write(joinpath(output_folder, output_file_name(cfg, area, h.load_profile, spec)), results_df)
+                all_results[(area, h.load_profile)] = (; status, total_cost = round(value(h.vars.TotCost), digits=2),  # € without the peak cost
+                                                         peak = missing, results = save ? missing : results_df)
+            end
+            total_cost = round(objective_value(model), digits=2)
+            peak = Dict(m => value(group.PeakGroup[m]) for m in MONTHS)
+            all_results[(area, :collective)] = (; status, total_cost, peak, results = missing)
+            println("Total cost = $total_cost" * (save ? "  →  $(length(members)) files in $output_folder" : "  (not saved)"))
+            continue
+        end
 
         solved = Int[]          # rows of houses_df that solved (fixing only)
 
@@ -113,15 +196,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
             # Not optimal: print the IIS if the solver gives one, record the house without results
             status = termination_status(model)
             if status != MOI.OPTIMAL
-                try
-                    compute_conflict!(model)
-                    if get_attribute(model, MOI.ConflictStatus()) == MOI.CONFLICT_FOUND
-                        iis_model, _ = copy_conflict(model)
-                        print(iis_model)
-                    end
-                catch err
-                    @warn "No IIS: $(sprint(showerror, err))"
-                end
+                print_conflict(model)
                 note = fixing ? ": house left out of the selection." :
                        selection === nothing ? ", a house of the final selection: this run will NOT have the same houses as the others (REGAL needs matching sets)." : "."
                 @warn "Model not optimal ($status) for load=$load_profile and EV=$(join(ev_ids, ", "))" * note
@@ -132,35 +207,8 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
             fixing && push!(solved, i)
 
             # Results (kWh/15-min)
-            (; TIME, loadHH) = params
-            (; Buy, Peak, TotCost) = vars
-            total_cost = round(value(TotCost), digits=2)
-            buy        = [round(value(Buy[t]), digits=2) for t in TIME]
-
-            # Logged EV charging (grid side) for the baseline; 0 without EVs (kWh/15-min)
-            loggedEV(t) = params.use_EV ? sum(params.logged_chargeEV[ev][t] for ev in params.EV) : 0.0
-
-            results_df = DataFrame(
-                time      = collect(TIME),
-                load      = [round(loadHH[t], digits=2) for t in TIME],
-                buy       = buy,
-                baseline  = [round(loadHH[t] + loggedEV(t), digits=2) for t in TIME],
-                optimized = buy,
-            )
-
-            # Per-EV output columns: unsuffixed for 1 EV, _1/_2 for 2 EVs
-            if params.use_EV
-                (; EV, driving_demandEV, logged_chargeEV, eta_chargeEV) = params
-                (; ChargeEV, PublicChargeEV, SocEV) = vars
-                for (i_ev, ev) in enumerate(EV)
-                    col = length(EV) == 1 ? "" : "_$i_ev"
-                    results_df[!, "demand_ev$col"]        = [round(driving_demandEV[ev][t],                     digits=2) for t in TIME]
-                    results_df[!, "logged_ev$col"]        = [round(logged_chargeEV[ev][t],                      digits=2) for t in TIME]
-                    results_df[!, "charge_ev$col"]        = [round(value(ChargeEV[t, ev]) * eta_chargeEV,       digits=2) for t in TIME]
-                    results_df[!, "public_charge_ev$col"] = [round(value(PublicChargeEV[t, ev]) * eta_chargeEV, digits=2) for t in TIME]
-                    results_df[!, "soc_ev$col"]           = [round(value(SocEV[t, ev]),                         digits=2) for t in TIME]
-                end
-            end
+            total_cost = round(value(vars.TotCost), digits=2)
+            results_df = makeresults(params, vars)
 
             if save
                 output_file = joinpath(output_folder, output_file_name(cfg, area, load_profile, spec))
@@ -170,7 +218,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
                 println("Total cost = $total_cost  (not saved)")
             end
 
-            peak = Dict(m => value(Peak[m]) for m in MONTHS)
+            peak = Dict(m => value(vars.Peak[m]) for m in MONTHS)
             all_results[key] = (; status, total_cost, peak, results = save ? missing : results_df)   # saved runs: the CSV is the result
         end
 
