@@ -23,6 +23,9 @@ all_ev_ids(cfg) = [c for c in String.(propertynames(CSV.File(joinpath(ev_dir(cfg
 # Conversion factor from fuse size (A) to max power (kW), assuming tri-phase and 400V
 const FUSE_TO_POWER_FACTOR = sqrt(3) * 0.4
 
+# Overload tolerance of the main fuse, applied at the bound of Buy (0.10 = 10 %)
+const OVERLOAD_TOL = 0.10
+
 # Conversion factor from kWh to MWh for cost calculations
 const kWh_to_MWh = 1 / 1000
 
@@ -46,6 +49,9 @@ const MONTH_TIMESTEPS = Dict(
 # Number of 15-min timesteps in day and in a week
 const STEPS_PER_DAY = 24 * 4
 const WEEK_STEPS = 7 * STEPS_PER_DAY
+
+# Steps of the day (0-based within the day) that set the peak of the daytime power tariff: 07:00-19:45
+const DAYTIME_STEPS = 28:79
 
 # --- General data preparation functions ----
 # Clean up dataframes

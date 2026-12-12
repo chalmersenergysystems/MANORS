@@ -137,6 +137,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     for area in areas
         println("\n=============== Running model for area: $area with tariff: $(cfg.tariff.power) ===============")
         output_folder = save ? prepare_output_folder(cfg, area; root) : nothing
+        shared = makeparameters_shared(area, cfg; inputs, tariffs)      # horizon, power tariff and prices of the area
 
         # Collective tariff: one model for all houses of the area
         if cfg.tariff.power == :collective
@@ -146,7 +147,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
             println("\nCollective model | area=$area | $(length(houses)) houses")
 
             t_build = @elapsed begin
-                model, members, group = makemodel_collective(houses, area, cfg; inputs, tariffs, evdata)
+                model, members, group = makemodel_collective(shared, houses, cfg; inputs, evdata)
             end
             t_solve = @elapsed optimize!(model)
             verbose && println("Build $(round(t_build, digits=2)) s, solve $(round(t_solve, digits=2)) s")
@@ -187,8 +188,8 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
                     "EV=$(isempty(spec) ? "none" : join([ev_name(e, s) for (e, s) in spec], ", "))")
 
             t_build = @elapsed begin
-                model, params, vars, _ = makemodel(load_profile, fuse_size, area, cfg;
-                                                   inputs, tariffs, evdata, ev_ids, ev_shifts)
+                model, params, vars, _ = makemodel(shared, load_profile, fuse_size, cfg;
+                                                   inputs, evdata, ev_ids, ev_shifts)
             end
             t_solve = @elapsed optimize!(model)
             verbose && println("Build $(round(t_build, digits=2)) s, solve $(round(t_solve, digits=2)) s")

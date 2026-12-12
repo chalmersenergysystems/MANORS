@@ -6,7 +6,7 @@
 
 MANORS minimizes the electricity cost of each household over the chosen horizon, at 15-minute resolution and with perfect foresight. It is a Julia package built on JuMP, solved with Gurobi or HiGHS.
 
-The model has a shared structure (`makeparameters`, `makevariables`, `makeconstraints`, `makemodel`, `runmodel`). The house core is always on: household load, grid purchase, main fuse limit, energy balance, electricity cost and a monthly power tariff. Extensions add their own parameters, variables, constraints, energy-balance terms and cost terms on top of the core. The current extension is EV charging (1 or 2 EVs per household, home and public charging).
+The model has a shared structure (`makeparameters_shared`, `makeparameters`, `makevariables`, `makeconstraints`, `makemodel`, `runmodel`). `makeparameters_shared` holds the parameters that are the same for every house of an area (horizon, power tariff, prices); `makeparameters` adds those of one house. The house core is always on: household load, grid purchase, main fuse limit, energy balance, electricity cost and a monthly power tariff. Extensions add their own parameters, variables, constraints, energy-balance terms and cost terms on top of the core. The current extension is EV charging (1 or 2 EVs per household, home and public charging).
 
 With the collective power tariff, all houses of an area are built into one model (`makemodel_collective`). Each house keeps its own constraints and costs but has no peak of its own; the power tariff applies to the monthly peak of the houses' summed purchase (the coincident peak).
 
@@ -19,11 +19,12 @@ Project.toml, Manifest.toml   package definition and exact package versions
 src/
 ├── MANORS.jl                 package module
 ├── main_inputdata.jl         paths, constants and input readers (prices, load profiles, tariff table)
-├── main_model.jl             configuration loader and house core (parameters, variables, constraints, model)
+├── main_model.jl             configuration loader, house core and collective model (parameters, variables, constraints, model)
 ├── house_selection.jl        candidate and final house selections, with the EVs of each house
-├── main_run.jl               runmodel: runs every house, writes the results and config.toml
+├── main_run.jl               runmodel: runs every house (collective: one model per area), writes the results and config.toml
 ├── ev_inputdata.jl           EV input data
 ├── ev_extension.jl           EV extension: home and public charging, state of charge
+├── postprocess.jl            aggregates, peaks, tariff comparison and area averages of a run
 ├── configs/                  default.toml (every key with its default), test.toml, scenarios/
 ├── scripts/build_tariffs.jl  builds the per-kWh tariff table (not part of the package)
 ├── Articles/                 scripts of the arXiv preprint (tag arxiv-v1), not part of the package
@@ -117,7 +118,7 @@ Each run writes one CSV per household to
 
 `Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_PT<value>][_P<year>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
 
-with `k` = 0 (no power tariff), 1 (daytime), 2 (all hours) or 3 (collective), `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`.
+with `k` = 0 (no power tariff), 1 (daytime), 2 (all hours) or 3 (collective), `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`. With the collective tariff, the house CSVs have the same columns; the total cost and the monthly peaks of the area (`PeakGroup`, kW) are only in the value returned by `runmodel`, under the key `(area, :collective)`.
 
 | Column | Description |
 |---|---|
