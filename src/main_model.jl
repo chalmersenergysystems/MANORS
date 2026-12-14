@@ -53,6 +53,11 @@ function load_configs(files...)
     check(ev.public_charger_power >= 0, "[ev] public_charger_power must be >= 0, got $(ev.public_charger_power)")
     check(ev.cost_public_charge >= 0, "[ev] cost_public_charge must be >= 0, got $(ev.cost_public_charge)")
     check(!(ev.v2g && ev.n == 0), "[ev] v2g = true needs n >= 1")
+    check(ev.degradation in ("none", "cycle"), "[ev] degradation must be none or cycle, got \"$(ev.degradation)\"")
+    check(!(ev.degradation == "cycle" && !ev.v2g), "[ev] degradation = cycle needs v2g = true")
+    check(ev.battery_cost >= 0, "[ev] battery_cost must be >= 0 €/kWh, got $(ev.battery_cost)")
+    check(ev.n_cycles > 0, "[ev] n_cycles must be > 0, got $(ev.n_cycles)")
+    check(0 <= ev.soh_eol < 1, "[ev] soh_eol must be in [0, 1), got $(ev.soh_eol)")
     # Stop on any failed value check, listing them all
     isempty(errs) || error("Invalid configuration:\n  " * join(errs, "\n  "))
     
@@ -73,6 +78,7 @@ function load_configs(files...)
             solver = (; solver..., name = Symbol(solver.name)),
             data   = (; data...,   area = Symbol(data.area)),
             tariff = (; tariff..., power = Symbol(tariff.power)),
+            ev     = (; ev...,     degradation = Symbol(ev.degradation)),
             )
 end
 

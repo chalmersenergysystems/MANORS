@@ -65,6 +65,7 @@ Main settings:
 | `[tariff] kwh_charges`, `vat`, `tariff_year` | per-kWh transfer fee and energy tax of the area, VAT factor on purchases, tariff year |
 | `[ev] n` | EVs per household: 0, 1 or 2 |
 | `[ev] v2g` | V2G: the EVs discharge into the house when at home, sharing the home charger; surplus is exported (`Sell`). Discharging efficiency = `eta_charge`. Use with `kwh_charges = true`: without per-kWh charges the model can buy and resell in the same step |
+| `[ev] degradation`, `battery_cost`, `n_cycles`, `soh_eol` | `cycle` (needs `v2g = true`): wear cost on V2G discharge, `battery_cost · (1 − soh_eol) / (n_cycles · eta_charge)` €/kWh discharged; battery pack cost in €/kWh, full cycles to end of life, state of health at end of life. `scenarios/v2g.toml` turns it on |
 
 ## Running
 
@@ -117,9 +118,9 @@ build_tariffs(2026)
 
 Each run writes one CSV per household to
 
-`Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_V2G][_PT<value>][_P<year>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
+`Output/Seed<seed>/AllRuns/Seed<seed>_<area>_Tariff<k>[_1EV|_2EV][_V2G][_wear][_PT<value>][_P<year>]/MANORS_<area>_<profile>[_EV_<ev ids>]_Tariff<k>.csv`
 
-with `k` = 0 (no power tariff), 1 (daytime), 2 (all hours) or 3 (collective), `_V2G` with V2G, `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`. With the collective tariff, the house CSVs have the same columns; the total cost and the monthly peaks of the area (`PeakGroup`, kW) are only in the value returned by `runmodel`, under the key `(area, :collective)`.
+with `k` = 0 (no power tariff), 1 (daytime), 2 (all hours) or 3 (collective), `_V2G` with V2G, `_wear` with the V2G wear cost, `_PT<value>` if `power_value` differs from 7.4 €/kW/month and `_P<year>` if `price_year` differs from 2024. The folder also holds `config.toml`. With the collective tariff, the house CSVs have the same columns; the total cost and the monthly peaks of the area (`PeakGroup`, kW) are only in the value returned by `runmodel`, under the key `(area, :collective)`.
 
 | Column | Description |
 |---|---|
@@ -143,7 +144,7 @@ Without EVs, only the first five columns are written. With 2 EVs, the EV columns
 The run set by the config files is aggregated per area, with the houses in the order of the final selection:
 
 ```julia
-collect_results("scenarios/daytime-tariff.toml")      # Output/Seed<seed>/Aggregates/Seed<seed>_Tariff<k>[_1EV|_2EV][_V2G]/
+collect_results("scenarios/daytime-tariff.toml")      # Output/Seed<seed>/Aggregates/Seed<seed>_Tariff<k>[_1EV|_2EV][_V2G][_wear]/
 find_peaks("scenarios/daytime-tariff.toml")           # monthly peaks and dips (kW) → Output/Seed<seed>/Summary/
 compare_tariffs("scenarios/daytime-tariff.toml")      # monthly peak of all houses per power tariff → Summary/
 average_over_areas("scenarios/daytime-tariff.toml")   # unweighted average of the four areas → Summary/

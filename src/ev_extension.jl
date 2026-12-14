@@ -2,8 +2,10 @@
 # Define EV parameters: battery size, home share, driving demand and logged charging (shifted by whole weeks), charger data, V2G mode
 function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shifts = Dict{Symbol, Int}())
     (; TIME) = core
-    (; battery_cap, homeshare, tripenergy, chargeenergy) = evdata                               # kWh, -, kWh/15-min, kWh/15-min
-    (; charger_power, public_charger_power, cost_public_charge, eta_charge, v2g) = evcfg        # kW, kW, €/MWh, –, Bool
+    (; battery_cap, homeshare, tripenergy, chargeenergy) = evdata                   # kWh, -, kWh/15-min, kWh/15-min
+    (; charger_power, public_charger_power, cost_public_charge,                     # kW, kW, €/MWh
+       eta_charge, battery_cost, n_cycles, soh_eol,                                 # –, €/kWh, –, –
+       v2g, degradation) = evcfg                                                    # Bool, Symbol
 
     # Per-EV Dicts keyed by EV id; each series is indexed by t in TIME
     EV               = ev_ids
@@ -12,11 +14,15 @@ function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shift
     sizeEV           = Dict(ev => battery_cap[ev] for ev in EV)
     home             = Dict(ev => series(homeshare, ev)    for ev in EV)
     driving_demandEV = Dict(ev => series(tripenergy, ev)   for ev in EV)
-    logged_chargeEV  = Dict(ev => series(chargeenergy, ev) ./ eta_charge for ev in EV)    # kWh/15-min from the grid (logged in-car ÷ η)
+    logged_chargeEV  = Dict(ev => series(chargeenergy, ev) ./ eta_charge for ev in EV)      # kWh/15-min from the grid (logged in-car ÷ η)
+
+    # EV battery wear cost
+    wear_costEV = battery_cost * (1 - soh_eol) / (n_cycles * eta_charge)                    # €/kWh discharged (grid side); battery_cost in €/kWh
 
     return (; EV, sizeEV, home, driving_demandEV, logged_chargeEV,
               charger_power, public_charger_power, cost_public_charge, 
-              eta_chargeEV = eta_charge, eta_dischargeEV = eta_charge, v2g)
+              eta_chargeEV = eta_charge, eta_dischargeEV = eta_charge,
+              v2g, degradation, wear_costEV)
 end
 
 # Define decision variables for EV charging (home and public) and state of charge and, with V2G, discharging
@@ -74,9 +80,12 @@ function add_EV_balance_terms!(Demand, Supply, vars, params)
     end
 end
 
-# Public charging cost (€); cost_public_charge in €/MWh incl. VAT
+# Cost terms for EV public charging and V2G wear cost (if applicable)
 function add_EV_cost_terms!(cost_terms, model, vars, params)
     (; PublicChargeEV) = vars
-    (; TIME, EV, cost_public_charge) = params
+    (; TIME, EV, cost_public_charge, degradation, wear_costEV) = params
+    # Public charging cost (€); cost_public_charge in €/MWh incl. VAT
     push!(cost_terms, @expression(model, sum(PublicChargeEV[t, ev] * cost_public_charge for t in TIME, ev in EV) * kWh_to_MWh))
+    # Wear cost associated with V2G discharging (€); wear_costEV in €/kWh
+    degradation == :cycle && push!(cost_terms, @expression(model, sum(vars.DischargeEV[t, ev] * wear_costEV for t in TIME, ev in EV)))
 end
