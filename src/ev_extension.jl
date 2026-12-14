@@ -1,9 +1,9 @@
 # --- Main functions ---
-# Define EV parameters: battery size, home share, driving demand and logged charging (shifted by whole weeks), charger data
+# Define EV parameters: battery size, home share, driving demand and logged charging (shifted by whole weeks), charger data, V2G mode
 function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shifts = Dict{Symbol, Int}())
     (; TIME) = core
-    (; battery_cap, homeshare, tripenergy, chargeenergy) = evdata                           # kWh, -, kWh/15-min, kWh/15-min
-    (; charger_power, public_charger_power, cost_public_charge, eta_charge) = evcfg         # kW, kW, €/MWh, –
+    (; battery_cap, homeshare, tripenergy, chargeenergy) = evdata                               # kWh, -, kWh/15-min, kWh/15-min
+    (; charger_power, public_charger_power, cost_public_charge, eta_charge, v2g) = evcfg        # kW, kW, €/MWh, –, Bool
 
     # Per-EV Dicts keyed by EV id; each series is indexed by t in TIME
     EV               = ev_ids
@@ -16,51 +16,61 @@ function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shift
 
     return (; EV, sizeEV, home, driving_demandEV, logged_chargeEV,
               charger_power, public_charger_power, cost_public_charge, 
-              eta_chargeEV = eta_charge)
+              eta_chargeEV = eta_charge, eta_dischargeEV = eta_charge, v2g)
 end
 
-# Define decision variables for EV charging (home and public) and state of charge
+# Define decision variables for EV charging (home and public) and state of charge and, with V2G, discharging
 function makevariables_EV(model, params)
-    (; TIME, EV, sizeEV) = params
+    (; TIME, EV, sizeEV, v2g) = params
     @variables model begin
         0 <= ChargeEV[t in TIME, ev in EV]                  # kWh/15-min, grid side
         0 <= PublicChargeEV[t in TIME, ev in EV]            # kWh/15-min, grid side
         0 <= SocEV[t in TIME, ev in EV] <= sizeEV[ev]       # kWh
     end
-    return (; ChargeEV, PublicChargeEV, SocEV)
+    ev_vars = (; ChargeEV, PublicChargeEV, SocEV)
+    if v2g
+        @variables model begin
+            0 <= DischargeEV[t in TIME, ev in EV]           # kWh/15-min, grid side
+        end
+        ev_vars = (; ev_vars..., DischargeEV)
+    end
+    return ev_vars
 end
 
-# Define constraints for EV charging (home and public) and state of charge
+# Define constraints for EV charging (home and public), V2G discharging and state of charge
 function makeconstraints_EV!(model, vars, params)
-    (; TIME, EV, home, driving_demandEV, charger_power, public_charger_power, eta_chargeEV) = params
+    (; TIME, EV, home, driving_demandEV, charger_power, public_charger_power, eta_chargeEV, eta_dischargeEV, v2g) = params
     (; ChargeEV, PublicChargeEV, SocEV) = vars
+    discharge(t, ev) = v2g ? vars.DischargeEV[t, ev] : 0.0
 
     @constraints model begin
         BalanceEV[t in TIME, ev in EV],
             SocEV[t == TIME[end] ? TIME[1] : t+1, ev] ==
-                SocEV[t, ev] + ChargeEV[t, ev] * eta_chargeEV + PublicChargeEV[t, ev] * eta_chargeEV - driving_demandEV[ev][t]      # kWh
+                SocEV[t, ev] + ChargeEV[t, ev] * eta_chargeEV + PublicChargeEV[t, ev] * eta_chargeEV - 
+                discharge(t, ev) / eta_dischargeEV - driving_demandEV[ev][t]      # kWh
 
-        # Home charging only during the share of the step the EV is at home
-        LimitChargeEV[t in TIME, ev in EV],
-            ChargeEV[t, ev] <= charger_power / 4 * home[ev][t]                          # kWh/15-min
+        # Home charging and V2G discharging share the charger, only during the share of the step the EV is at home
+        LimitPowerEV[t in TIME, ev in EV],
+            ChargeEV[t, ev] + discharge(t, ev) <= charger_power / 4 * home[ev][t]                          # kWh/15-min
 
-        # One charger per house, shared by all EVs
+        # One charger per house, shared by all EVs for both charging and discharging
         LimitChargeHouse[t in TIME],
-            sum(ChargeEV[t, ev] for ev in EV) <= charger_power / 4                      # kWh/15-min
+            sum(ChargeEV[t, ev] + discharge(t, ev) for ev in EV) <= charger_power / 4                      # kWh/15-min
 
         # Public charging only during the share of the step the EV is away
         LimitPublicChargeEV[t in TIME, ev in EV],
             PublicChargeEV[t, ev] <= public_charger_power / 4 * (1 - home[ev][t])       # kWh/15-min
     end
 
-    return (; BalanceEV, LimitChargeEV, LimitChargeHouse, LimitPublicChargeEV)
+    return (; BalanceEV, LimitPowerEV, LimitChargeHouse, LimitPublicChargeEV)
 end
 
-# EV home charging adds to the household demand
+# EV home charging adds to the household demand, V2G discharging to its supply
 function add_EV_balance_terms!(Demand, Supply, vars, params)
     (; ChargeEV) = vars
     for t in params.TIME, ev in params.EV
-        add_to_expression!(Demand[t], ChargeEV[t, ev])                     # kWh/15-min
+        add_to_expression!(Demand[t], ChargeEV[t, ev])                          # kWh/15-min, grid side
+        params.v2g && add_to_expression!(Supply[t], vars.DischargeEV[t, ev])    # kWh/15-min, grid side
     end
 end
 

@@ -30,3 +30,4 @@ charger_power        = 11.0     # kW, home charger, one per house, shared by the
 public_charger_power = 200.0    # kW, typical max power of public chargers
 cost_public_charge   = 560.0    # €/MWh, average public charging price in Sweden, ref: https://alternative-fuels-observatory.ec.europa.eu/markets-and-policy/market-and-consumer-insights/electric-vehicle-recharging-prices
 eta_charge           = 0.95     # –, charging efficiency; logged charging is divided by it (energy drawn from the grid)
+v2g                  = false    # V2G: the EVs discharge into the house when home (export through Sell), sharing the home charger with charging; discharging efficiency = eta_charge

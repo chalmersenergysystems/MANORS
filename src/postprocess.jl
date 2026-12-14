@@ -8,9 +8,11 @@ summary_folder(cfg; root = OUTPUT_PATH) = joinpath(root, "Seed$(cfg.run.random_s
 
 areas_of(cfg) = cfg.data.area == :all ? [:SE1, :SE2, :SE3, :SE4] : [cfg.data.area]
 
-# Aggregate name => result column; EV columns are summed over the EVs of a house (suffixes _1, _2)
-const METRICS = ["houseload" => "load", "baseline" => "baseline", "optimized" => "optimized", "buy_el" => "buy",
-                 "logged" => "logged_ev", "driving" => "demand_ev", "charge" => "charge_ev", "public_charge" => "public_charge_ev"]
+# Aggregate name => result column; EV columns are summed over the EVs of a house (suffixes _1, _2);
+# a column missing from a run (no EVs, no export, no V2G) gives zeros
+const METRICS = ["houseload" => "load", "baseline" => "baseline", "optimized" => "optimized", "buy_el" => "buy", "sell_el" => "sell",
+                 "logged" => "logged_ev", "driving" => "demand_ev", "charge" => "charge_ev", "public_charge" => "public_charge_ev",
+                 "discharge" => "discharge_ev"]
 
 # --- Main functions ---
 # Wide CSVs per area and metric (one column per house in selection order, plus sum) of the run set by the config files

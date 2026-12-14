@@ -52,6 +52,7 @@ function load_configs(files...)
     check(ev.charger_power > 0, "[ev] charger_power must be > 0, got $(ev.charger_power)")
     check(ev.public_charger_power >= 0, "[ev] public_charger_power must be >= 0, got $(ev.public_charger_power)")
     check(ev.cost_public_charge >= 0, "[ev] cost_public_charge must be >= 0, got $(ev.cost_public_charge)")
+    check(!(ev.v2g && ev.n == 0), "[ev] v2g = true needs n >= 1")
     # Stop on any failed value check, listing them all
     isempty(errs) || error("Invalid configuration:\n  " * join(errs, "\n  "))
     
@@ -63,6 +64,10 @@ function load_configs(files...)
     tariff.kwh_charges && tariff.tariff_year != data.price_year &&
         @warn "[tariff] tariff_year = $(tariff.tariff_year) differs from [data] price_year = $(data.price_year): " *
               "$(data.price_year) spot prices with $(tariff.tariff_year) energy tax and exchange rate."
+    # Allowed, but without per-kWh charges a kWh bought at vat·spot and resold at spot + compensation earns about the compensation (F1)
+    ev.v2g && !tariff.kwh_charges &&
+        @warn "Sell is possible (v2g) but [tariff] kwh_charges = false: the model can buy and resell in the same step " *
+              "(arbitrage up to the fuse limit). Intended runs use kwh_charges = true."
 
     return (; cfg..., 
             solver = (; solver..., name = Symbol(solver.name)),
@@ -83,7 +88,7 @@ function makeparameters_shared(area::Symbol, cfg; inputs, tariffs = nothing)
     (; power, power_value, kwh_charges, vat) = cfg.tariff               # power_value: €/kW/month; vat: factor (1.0 = off)
 
     TIME         = first_step:last_step
-    DAYTIME      = [t for t in TIME if (t - 1) % STEPS_PER_DAY in DAYTIME_STEPS]   # 07:00-19:45 of each day
+    DAYTIME      = [t for t in TIME if (t - 1) % STEPS_PER_DAY in DAYTIME_STEPS]           # 07:00-19:45 of each day
     TIMESLICES   = power == :none    ? Int[]   :                        # steps that set the monthly peak
                    power == :daytime ? DAYTIME : TIME                   # allhours, collective: all steps
     power_tariff = power == :none ? 0.0 : power_value                   # €/kW/month
@@ -91,12 +96,19 @@ function makeparameters_shared(area::Symbol, cfg; inputs, tariffs = nothing)
 
     elprice      = AxisArray(getproperty(inputs.price, area)[TIME], TIME)          # €/MWh, spot price excl. VAT
 
-    kwh_charges && tariffs === nothing && error("kwh_charges = true needs the tariff table: pass tariffs = read_tariffs(cfg).")
+    use_Sell = cfg.ev.v2g
+    (kwh_charges || use_Sell) && tariffs === nothing && 
+        error("kwh_charges = true or Sell (v2g) needs the tariff table: pass tariffs = read_tariffs(cfg).")
+
     # Price of a bought kWh as the household pays it: VAT on spot + per-kWh grid charges (house rates of the area)
     transfer, energy_tax = kwh_charges ? (tariffs[(area, :house, :transfer)], tariffs[(area, :house, :energy_tax)]) : (0.0, 0.0)  # €/MWh excl. VAT
     buy_price    = AxisArray([vat * (elprice[t] + transfer + energy_tax) for t in TIME], TIME)    # €/MWh incl. VAT
 
-    return (; TIME, TIMESLICES, power_tariff, house_peak, buy_price)
+    # Price of a sold kWh as the household receives it: spot price + compensation (no VAT)
+    compensation = use_Sell ? tariffs[(area, :house, :compensation)] : 0.0                  # €/MWh excl. VAT
+    sell_price   = AxisArray([elprice[t] + compensation for t in TIME], TIME)               # €/MWh excl. VAT
+
+    return (; TIME, TIMESLICES, power_tariff, house_peak, buy_price, use_Sell, sell_price)
 end
 
 # Parameters of one house, on top of the shared parameters of its area
@@ -112,7 +124,7 @@ function makeparameters(shared, load_profile, fuse_size, cfg;
     return (; core..., ev_params...)
 end
 
-# Define decision variables for buying electricity from the grid and, unless collective, the house peak
+# Define decision variables for buying electricity from the grid, selling to it (only if possible) and, unless collective, the house peak
 function makevariables(model, params)
     (; TIME, maxpower, house_peak) = params
 
@@ -125,10 +137,10 @@ function makevariables(model, params)
         @variable(model, 0 <= Peak[m in MONTHS])                        # kW
         core_vars = (; core_vars..., Peak)
     end
-
+    sell_vars = params.use_Sell ? makevariables_Sell(model, params) : NamedTuple()
     ev_vars = params.use_EV ? makevariables_EV(model, params) : NamedTuple()
 
-    return (; core_vars..., ev_vars...)
+    return (; core_vars..., sell_vars..., ev_vars...)
 end
 
 # Monthly peak (kW) of a load (kWh/15-min) over the tariff steps, and its cost (€);
@@ -141,7 +153,30 @@ function add_power_tariff!(cost_terms, model, Peak, load, params; base_name = "P
     return PeakPower
 end
 
-# Define main constraints: household energy balance, monthly peak for power tariff (unless collective), and total cost
+# --- Sell: export to the grid, only when something can supply it (V2G; later PV, BESS) ---
+# Export, limited by the fuse like Buy
+function makevariables_Sell(model, params)
+    (; TIME, maxpower) = params
+    @variable(model, 0 <= Sell[t in TIME] <= maxpower / 4 * (1 + OVERLOAD_TOL))     # kWh/15-min, fuse limit
+    return (; Sell)
+end
+
+# Export adds to the household demand
+function add_Sell_balance_terms!(Demand, Supply, vars, params)
+    (; Sell) = vars
+    for t in params.TIME
+        add_to_expression!(Demand[t], Sell[t])                                      # kWh/15-min
+    end
+end
+
+# Sale revenue (€, a negative cost); sell_price in €/MWh (spot + compensation, no VAT)
+function add_Sell_cost_terms!(cost_terms, model, vars, params)
+    (; Sell) = vars
+    (; TIME, sell_price) = params
+    push!(cost_terms, @expression(model, -sum(Sell[t] * sell_price[t] for t in TIME) * kWh_to_MWh))
+end
+
+# Define main constraints: household energy balance (with Sell if possible), monthly peak for power tariff (unless collective), and total cost (with sale revenue)
 function makeconstraints(model, vars, params)
     (; TIME, loadHH, buy_price, house_peak) = params
     (; TotCost, Buy) = vars
@@ -149,6 +184,7 @@ function makeconstraints(model, vars, params)
     # Household energy balance; extensions add their terms with add_to_expression!
     @expression(model, Demand[t in TIME], AffExpr(loadHH[t]))                       # kWh/15-min
     @expression(model, Supply[t in TIME], 1.0 * Buy[t])                             # kWh/15-min
+    params.use_Sell && add_Sell_balance_terms!(Demand, Supply, vars, params)
     params.use_EV && add_EV_balance_terms!(Demand, Supply, vars, params)
 
     @constraint(model, BalanceHH[t in TIME], Supply[t] == Demand[t])                # kWh/15-min
@@ -158,7 +194,7 @@ function makeconstraints(model, vars, params)
         @expression(model, sum(Buy[t] * buy_price[t] for t in TIME) * kWh_to_MWh),    # €, buy_price in €/MWh incl. VAT
     ]
     peak_constraints = house_peak ? (; PeakPower = add_power_tariff!(cost_terms, model, vars.Peak, Buy, params)) : NamedTuple()
-
+    params.use_Sell && add_Sell_cost_terms!(cost_terms, model, vars, params)
     ev_constraints = params.use_EV ? makeconstraints_EV!(model, vars, params) : NamedTuple()
     params.use_EV && add_EV_cost_terms!(cost_terms, model, vars, params)
 

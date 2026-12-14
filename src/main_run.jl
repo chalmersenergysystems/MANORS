@@ -7,10 +7,11 @@ const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2, :collective
 # Folder suffix per number of EVs (no suffix = no EV, as the article folders)
 const EV_SUFFIX = Dict(0 => "", 1 => "_1EV", 2 => "_2EV")
 
-# Folder name for one area: Seed<seed>_<area>_Tariff<k>, plus _PT<power_value> if it isn't 7.4
+# Folder name for one area: Seed<seed>_<area>_Tariff<k><EV suffix>, then _V2G, then _PT<power_value> (≠ 7.4) and _P<price_year> (≠ 2024)
 function output_folder_name(cfg, area::Symbol)
     (; run, data, tariff, ev) = cfg
     name = "Seed$(run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])" * EV_SUFFIX[ev.n]
+    ev.v2g && (name *= "_V2G")
     tariff.power_value != LEGACY_POWER_VALUE && (name *= "_PT$(tariff.power_value)")
     data.price_year    != LEGACY_PRICE_YEAR  && (name *= "_P$(data.price_year)")
     return name
@@ -48,7 +49,7 @@ function prepare_output_folder(cfg, area::Symbol; root = OUTPUT_PATH)
 end
 
 # --- Results ---
-# Result table of one solved house (kWh/15-min; soc in kWh)
+# Result table of one solved house (kWh/15-min; soc in kWh); optimized = netload Buy − Sell
 function makeresults(params, vars)
     (; TIME, loadHH) = params
     buy = [round(value(vars.Buy[t]), digits=2) for t in TIME]
@@ -59,9 +60,9 @@ function makeresults(params, vars)
     results_df = DataFrame(
         time      = collect(TIME),
         load      = [round(loadHH[t], digits=2) for t in TIME],
-        buy       = buy,
         baseline  = [round(loadHH[t] + loggedEV(t), digits=2) for t in TIME],
-        optimized = buy,
+        optimized = params.use_Sell ? [round(value(vars.Buy[t]) - value(vars.Sell[t]), digits=2) for t in TIME] : buy,     # netload
+        buy       = buy,
     )
 
     # Per-EV output columns: unsuffixed for 1 EV, _1/_2 for 2 EVs
@@ -77,6 +78,16 @@ function makeresults(params, vars)
             results_df[!, "soc_ev$col"]           = [round(value(SocEV[t, ev]),                         digits=2) for t in TIME]
         end
     end
+
+    # New columns, after the legacy ones: export, and V2G discharging per EV on the battery side like charge_ev (kWh/15-min)
+    params.use_Sell && (results_df[!, "sell"] = [round(value(vars.Sell[t]), digits=2) for t in TIME])
+    if params.use_EV && params.v2g
+        for (i_ev, ev) in enumerate(params.EV)
+            col = length(params.EV) == 1 ? "" : "_$i_ev"
+            results_df[!, "discharge_ev$col"] = [round(value(vars.DischargeEV[t, ev]) / params.eta_dischargeEV, digits=2) for t in TIME]
+        end
+    end
+
     return results_df
 end
 
@@ -117,6 +128,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
         isfile(selection_file(cfg)) || error("No house selection in $(selection_dir(cfg)): run make_house_selection(<config files>; n_houses = ...) for seed $seed first.")
         cfg.ev.n == 2 || error("No final selection yet: run 2 EVs first (it fixes the houses for all runs).")
         cfg.tariff.power == :collective && error("No final selection yet: the run that fixes it solves each house alone, so it cannot use power = collective.")
+        cfg.ev.v2g && error("No final selection yet: the run that fixes it must be without V2G (house + 2 EVs only).")
         (cfg.run.first_step, cfg.run.last_step) == (1, 35040) ||
             error("No final selection yet: the run that fixes it must cover the full year.")
         houses_df = read_candidates(cfg)
@@ -128,7 +140,7 @@ function runmodel(config_files...; selection = nothing, root = OUTPUT_PATH)
     # Input data, read once for all houses
     println("Reading input data...")
     inputs = read_input_data(cfg)
-    tariffs = cfg.tariff.kwh_charges ? read_tariffs(cfg) : nothing      # €/MWh excl. VAT per area × dwelling
+    tariffs = cfg.tariff.kwh_charges || cfg.ev.v2g ? read_tariffs(cfg) : nothing      # €/MWh excl. VAT per area × dwelling (charges, compensation)
     evdata = cfg.ev.n > 0 ? read_EV_data(cfg) : nothing
 
     areas = cfg.data.area == :all ? [:SE1, :SE2, :SE3, :SE4] : [cfg.data.area]
