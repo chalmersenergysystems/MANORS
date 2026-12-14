@@ -245,7 +245,7 @@ function read_EV_data()
 
     # Logged charging is measured in the car (energy into the battery); divide by the charging efficiency to get the
     # energy drawn from the grid, like ChargeEV in the optimization
-    eta_chargeEV = 0.95                     # charging efficiency, for V2G option: discharging efficiency defined in makeparameters() as eta_dischargeEV = eta_chargeEV
+    eta_chargeEV = 0.95                     # charging efficiency; V2G in MANORS_singlerun.jl: eta_dischargeEV = eta_chargeEV, set in its makeparameters()
     for col in names(chargeenergy)
         col ∈ ("id_timestamp", "time") && continue
         chargeenergy[!, col] = chargeenergy[!, col] ./ eta_chargeEV

@@ -1,0 +1,3 @@
+# Scenario: daytime power tariff, 07–20 (output Tariff1). Overrides configs/default.toml.
+[tariff]
+power = "daytime"

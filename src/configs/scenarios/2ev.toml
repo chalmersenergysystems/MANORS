@@ -1,0 +1,4 @@
+# Scenario: 2 EVs per house (output _2EV). Overrides configs/default.toml.
+# Without a final house selection, a full-year run with this file fixes it.
+[ev]
+n = 2
