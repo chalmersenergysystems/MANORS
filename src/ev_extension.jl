@@ -5,7 +5,7 @@ function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shift
     (; battery_cap, homeshare, tripenergy, chargeenergy) = evdata                   # kWh, -, kWh/15-min, kWh/15-min
     (; charger_power, public_charger_power, cost_public_charge,                     # kW, kW, €/MWh
        eta_charge, battery_cost, n_cycles, soh_eol,                                 # –, €/kWh, –, –
-       v2g, degradation) = evcfg                                                    # Bool, Symbol
+       v2g, degradation, soc_departure) = evcfg                                     # Bool, Symbol, –
 
     # Per-EV Dicts keyed by EV id; each series is indexed by t in TIME
     EV               = ev_ids
@@ -19,10 +19,14 @@ function makeparameters_EV(core, evdata, evcfg, ev_ids::Vector{Symbol}; ev_shift
     # EV battery wear cost
     wear_costEV = battery_cost * (1 - soh_eol) / (n_cycles * eta_charge)                    # €/kWh discharged (grid side); battery_cost in €/kWh
 
+    # Trip starts: driving after a step without (cyclic over TIME)
+    starts(x)        = AxisArray((x .> 0) .& (circshift(x, 1) .== 0), TIME)
+    departureEV      = Dict(ev => starts(collect(driving_demandEV[ev])) for ev in EV)       # Bool, trip starts
+
     return (; EV, sizeEV, home, driving_demandEV, logged_chargeEV,
               charger_power, public_charger_power, cost_public_charge, 
-              eta_chargeEV = eta_charge, eta_dischargeEV = eta_charge,
-              v2g, degradation, wear_costEV)
+              eta_chargeEV = eta_charge, v2g, eta_dischargeEV = eta_charge,
+              degradation, wear_costEV, soc_depEV = soc_departure, departureEV)
 end
 
 # Define decision variables for EV charging (home and public) and state of charge and, with V2G, discharging
@@ -45,7 +49,7 @@ end
 
 # Define constraints for EV charging (home and public), V2G discharging and state of charge
 function makeconstraints_EV!(model, vars, params)
-    (; TIME, EV, home, driving_demandEV, charger_power, public_charger_power, eta_chargeEV, eta_dischargeEV, v2g) = params
+    (; TIME, EV, sizeEV, home, driving_demandEV, charger_power, public_charger_power, eta_chargeEV, eta_dischargeEV, v2g, soc_depEV, departureEV) = params
     (; ChargeEV, PublicChargeEV, SocEV) = vars
     discharge(t, ev) = v2g ? vars.DischargeEV[t, ev] : 0.0
 
@@ -66,9 +70,13 @@ function makeconstraints_EV!(model, vars, params)
         # Public charging only during the share of the step the EV is away
         LimitPublicChargeEV[t in TIME, ev in EV],
             PublicChargeEV[t, ev] <= public_charger_power / 4 * (1 - home[ev][t])       # kWh/15-min
+
+        # Departure floor: minimum SoC at each trip start; no constraints with soc_departure = 0
+        SocDepartureEV[t in TIME, ev in EV; soc_depEV > 0 && departureEV[ev][t]],
+            SocEV[t, ev] >= soc_depEV * sizeEV[ev]                                              # kWh
     end
 
-    return (; BalanceEV, LimitPowerEV, LimitChargeHouse, LimitPublicChargeEV)
+    return (; BalanceEV, LimitPowerEV, LimitChargeHouse, LimitPublicChargeEV, SocDepartureEV)
 end
 
 # EV home charging adds to the household demand, V2G discharging to its supply

@@ -58,6 +58,8 @@ function load_configs(files...)
     check(ev.battery_cost >= 0, "[ev] battery_cost must be >= 0 €/kWh, got $(ev.battery_cost)")
     check(ev.n_cycles > 0, "[ev] n_cycles must be > 0, got $(ev.n_cycles)")
     check(0 <= ev.soh_eol < 1, "[ev] soh_eol must be in [0, 1), got $(ev.soh_eol)")
+    check(0 <= ev.soc_departure < 1, "[ev] soc_departure must be in [0, 1), got $(ev.soc_departure)")
+    check(!(ev.soc_departure > 0 && ev.n == 0), "[ev] soc_departure > 0 needs n >= 1")
     # Stop on any failed value check, listing them all
     isempty(errs) || error("Invalid configuration:\n  " * join(errs, "\n  "))
     

@@ -31,7 +31,8 @@ public_charger_power = 200.0    # kW, typical max power of public chargers
 cost_public_charge   = 560.0    # €/MWh, average public charging price in Sweden, ref: https://alternative-fuels-observatory.ec.europa.eu/markets-and-policy/market-and-consumer-insights/electric-vehicle-recharging-prices
 eta_charge           = 0.95     # –, charging efficiency; logged charging is divided by it (energy drawn from the grid)
 v2g                  = false    # V2G: the EVs discharge into the house when home (export through Sell), sharing the home charger with charging; discharging efficiency = eta_charge
-degradation          = "none"   # "none" | "cycle": cycle wear cost on V2G discharge (needs v2g); output _wear
+degradation          = "none"   # "none" | "cycle": cycle wear cost on V2G discharge (needs v2g); output _wear (_lim with soc_departure)
 battery_cost         = 125.0    # €/kWh, EV battery pack; BNEF 2025: Europe 56 % above China's 84 $/kWh; $→€ rate [TODO: source]
 n_cycles             = 1500     # –, full cycles to end of life (soh_eol)
 soh_eol              = 0.7      # –, state of health at end of life
+soc_departure        = 0.0      # –, minimum SoC (share of battery size) at each trip start; 0 = no floor; output _dep (_lim with the wear cost)

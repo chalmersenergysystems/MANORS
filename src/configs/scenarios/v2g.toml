@@ -5,5 +5,5 @@ kwh_charges = true
 vat         = 1.25
 
 [ev]
-v2g         = true
-degradation = "cycle"
+v2g           = true
+degradation   = "none"

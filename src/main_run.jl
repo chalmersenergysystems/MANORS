@@ -7,12 +7,15 @@ const TARIFF_INDEX = Dict(:none => 0, :daytime => 1, :allhours => 2, :collective
 # Folder suffix per number of EVs (no suffix = no EV, as the article folders)
 const EV_SUFFIX = Dict(0 => "", 1 => "_1EV", 2 => "_2EV")
 
-# Folder name for one area: Seed<seed>_<area>_Tariff<k><EV suffix>, then _V2G, then _wear (V2G wear cost), then _PT<power_value> (≠ 7.4) and _P<price_year> (≠ 2024)
+# Folder suffix per V2G limit (wear cost, departure floor)
+const LIMIT_SUFFIX = Dict((false, false) => "", (true, false) => "_wear", (false, true) => "_dep", (true, true) => "_lim")
+
+# Folder name for one area: Seed<seed>_<area>_Tariff<k><EV suffix>, then _V2G, then _wear, _dep or _lim (V2G wear cost, departure floor, both), then _PT<power_value> (≠ 7.4) and _P<price_year> (≠ 2024)
 function output_folder_name(cfg, area::Symbol)
     (; run, data, tariff, ev) = cfg
     name = "Seed$(run.random_seed)_$(area)_Tariff$(TARIFF_INDEX[tariff.power])" * EV_SUFFIX[ev.n]
     ev.v2g && (name *= "_V2G")
-    ev.degradation == :cycle && (name *= "_wear")
+    name *= LIMIT_SUFFIX[(ev.degradation == :cycle, ev.soc_departure > 0)]
     tariff.power_value != LEGACY_POWER_VALUE && (name *= "_PT$(tariff.power_value)")
     data.price_year    != LEGACY_PRICE_YEAR  && (name *= "_P$(data.price_year)")
     return name

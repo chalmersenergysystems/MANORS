@@ -1,0 +1,9 @@
+# Scenario: V2G with the departure SoC floor (output _V2G_dep), with per-kWh grid charges and VAT. Overrides configs/default.toml.
+# kwh_charges = true prevents buying and reselling in the same step (see [ev] v2g in default.toml).
+[tariff]
+kwh_charges = true
+vat         = 1.25
+
+[ev]
+v2g           = true
+soc_departure = 0.2
